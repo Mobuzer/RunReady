@@ -1,0 +1,930 @@
+import { ScrollView } from "std-widgets.slint";
+
+// ───────────── 数据结构 ─────────────
+
+export struct CatCard {
+    id: int,
+    code: string,
+    name: string,
+    desc: string,
+    installed: int,
+    missing: int,
+    unknown: int,
+    outdated: int,
+    stat-strong: string,
+    stat-weak: string,
+    summary: string,
+}
+
+export struct ItemRow {
+    idx: int,
+    name: string,
+    arch: string,
+    arch-w: int,
+    version: string,
+    status: string,
+    status-w: int,
+    tone: int,
+    basis: string,
+    path: string,
+    level: string,
+    level-w: int,
+    level-tone: int,
+    action: string,
+}
+
+export struct FieldRow {
+    label: string,
+    value: string,
+}
+
+export struct HistRow {
+    time: string,
+    title: string,
+    result: string,
+    ok: bool,
+    detail: string,
+}
+
+export struct CacheRow {
+    name: string,
+    size: string,
+    hash: string,
+    source: string,
+}
+
+// ───────────── 基础组件（黑白极简） ─────────────
+
+component MButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> primary: false;
+    in property <bool> disabled: false;
+    in property <bool> small: false;
+    in property <length> btn-w: 96px;
+    in property <length> btn-h: 36px;
+    callback clicked();
+    width: root.btn-w;
+    height: root.btn-h;
+    border-radius: 8px;
+    border-width: root.primary ? 0px : 1px;
+    border-color: #dcdcdc;
+    background: root.disabled ? #f1f1f1 : (ta.pressed ? (root.primary ? #3a3a3a : #e8e8e8) : (ta.has-hover ? (root.primary ? #2b2b2b : #f4f4f4) : (root.primary ? #111111 : #ffffff)));
+    animate background { duration: 100ms; }
+    ta := TouchArea {
+        mouse-cursor: root.disabled ? default : pointer;
+        clicked => { if (!root.disabled) { root.clicked(); } }
+    }
+    Text {
+        text: root.label;
+        font-size: root.small ? 13px : 14px;
+        font-weight: root.primary ? 600 : 500;
+        color: root.primary ? (root.disabled ? #b0b0b0 : #ffffff) : (root.disabled ? #a8a8a8 : #222222);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component StatusTag inherits Rectangle {
+    in property <string> label;
+    in property <int> tone;
+    in property <length> tag-w: 56px;
+    width: root.tag-w;
+    horizontal-stretch: 0;
+    height: 24px;
+    border-radius: 6px;
+    background: tone == 1 ? #111111 : (tone == 3 ? #ffffff : (tone == 0 ? #f1f1f1 : #fafafa));
+    border-width: tone == 3 ? 1px : (tone == 2 ? 1px : 0px);
+    border-color: tone == 3 ? #111111 : #d8d8d8;
+    Text {
+        text: root.label;
+        font-size: 12px;
+        font-weight: 600;
+        color: tone == 1 ? #ffffff : (tone == 2 ? #888888 : #222222);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component LevelTag inherits Rectangle {
+    in property <string> label;
+    in property <int> tone;
+    in property <length> tag-w: 44px;
+    width: root.tag-w;
+    horizontal-stretch: 0;
+    height: 22px;
+    border-radius: 5px;
+    background: tone == 2 ? #f4f4f4 : #ffffff;
+    border-width: tone == 2 ? 0px : 1px;
+    border-color: tone == 0 ? #111111 : #cccccc;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        font-weight: tone == 0 ? 700 : 500;
+        color: tone == 0 ? #111111 : (tone == 2 ? #888888 : #555555);
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component ArchTag inherits Rectangle {
+    in property <string> label;
+    in property <length> tag-w: 44px;
+    width: root.tag-w;
+    horizontal-stretch: 0;
+    height: 22px;
+    border-radius: 5px;
+    background: #f6f6f6;
+    Text {
+        text: root.label;
+        font-size: 11px;
+        color: #666666;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component FilterChip inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <length> btn-w: 64px;
+    callback clicked();
+    width: root.btn-w;
+    horizontal-stretch: 0;
+    height: 30px;
+    border-radius: 15px;
+    background: active ? #111111 : (ta.has-hover ? #f4f4f4 : #ffffff);
+    border-width: active ? 0px : 1px;
+    border-color: #dcdcdc;
+    animate background { duration: 100ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Text {
+        text: root.label;
+        font-size: 13px;
+        font-weight: active ? 600 : 400;
+        color: active ? #ffffff : #333333;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+}
+
+component CatCardView inherits Rectangle {
+    in property <CatCard> card;
+    in property <length> card-w: 340px;
+    callback clicked();
+    width: root.card-w;
+    horizontal-stretch: 0;
+    height: 152px;
+    border-radius: 12px;
+    background: ta.has-hover ? #fbfbfb : #ffffff;
+    border-width: 1px;
+    border-color: ta.has-hover ? #8f8f8f : #e4e4e4;
+    animate border-color { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    VerticalLayout {
+        padding: 18px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            Text {
+                text: root.card.code;
+                font-size: 12px;
+                font-weight: 700;
+                color: #a0a0a0;
+                font-family: "Consolas";
+                vertical-alignment: center;
+            }
+            Rectangle { horizontal-stretch: 1; }
+            Text {
+                text: "→";
+                font-size: 14px;
+                color: ta.has-hover ? #111111 : #b8b8b8;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.card.name;
+            font-size: 17px;
+            font-weight: 700;
+            color: #111111;
+            overflow: elide;
+        }
+        Text {
+            text: root.card.desc;
+            font-size: 12px;
+            color: #7c7c7c;
+            wrap: word-wrap;
+            max-height: 34px;
+            overflow: elide;
+        }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+            Text {
+                text: root.card.stat-strong;
+                font-size: 12px;
+                font-weight: 700;
+                color: #111111;
+                vertical-alignment: center;
+            }
+            Text {
+                text: root.card.stat-weak;
+                font-size: 12px;
+                color: #8a8a8a;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.card.summary;
+            font-size: 11px;
+            color: #9a9a9a;
+            overflow: elide;
+        }
+    }
+}
+
+component ItemCardView inherits Rectangle {
+    in property <ItemRow> item;
+    callback activated(int);
+    height: 78px;
+    border-radius: 10px;
+    background: ta.has-hover ? #fafafa : #ffffff;
+    border-width: 1px;
+    border-color: ta.has-hover ? #b5b5b5 : #e6e6e6;
+    animate border-color { duration: 120ms; }
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.activated(root.item.idx); }
+    }
+    HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 18px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            HorizontalLayout {
+                spacing: 8px;
+                Text {
+                    text: root.item.name;
+                    font-size: 15px;
+                    font-weight: 600;
+                    color: #111111;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                ArchTag { label: root.item.arch; tag-w: root.item.arch-w * 1px; }
+                LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: root.item.level-w * 1px; }
+            }
+            Text {
+                text: root.item.basis;
+                font-size: 12px;
+                color: #8a8a8a;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 6px;
+            HorizontalLayout {
+                alignment: end;
+                StatusTag { label: root.item.status; tone: root.item.tone; tag-w: root.item.status-w * 1px; }
+            }
+            Text {
+                text: root.item.version;
+                font-size: 12px;
+                color: #555555;
+                horizontal-alignment: right;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component KVRow inherits Rectangle {
+    in property <string> k;
+    in property <string> v;
+    height: 30px;
+    HorizontalLayout {
+        spacing: 12px;
+        Text {
+            text: root.k;
+            font-size: 12px;
+            color: #8a8a8a;
+            width: 96px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.v;
+            font-size: 13px;
+            color: #222222;
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            wrap: word-wrap;
+            overflow: elide;
+            max-height: 30px;
+        }
+    }
+}
+
+// ───────────── 主窗口 ─────────────
+
+export component MainWindow inherits Window {
+    title: "运行环境集成助手";
+    width: 1160px;
+    height: 780px;
+    background: #ffffff;
+    default-font-family: "Microsoft YaHei UI";
+
+    // 全局状态
+    in-out property <int> page: 0;              // 0 首页 1 分类 2 历史 3 离线缓存 4 设置
+    in-out property <[CatCard]> cats;
+    in-out property <[ItemRow]> rows;
+    in-out property <[HistRow]> history-rows;
+    in-out property <[CacheRow]> cache-rows;
+    in-out property <[FieldRow]> confirm-rows;
+    in-out property <[FieldRow]> detail-rows;
+    in-out property <int> current-cat: 0;
+    in-out property <string> cat-title;
+    in-out property <string> cat-desc;
+    in-out property <string> cat-count-text;
+    in-out property <int> filter: 0;
+    in-out property <string> last-scan-text;
+    in-out property <string> summary-line;
+    in-out property <string> scan-btn-text: "重新扫描";
+    in-out property <bool> scanning: false;
+    in-out property <bool> busy: false;
+    in-out property <string> busy-text;
+    in-out property <string> status-text;
+    in-out property <string> rules-version;
+    in-out property <string> sys-info;
+    in-out property <string> data-dir;
+    in-out property <string> cache-size-text;
+    in-out property <string> history-count-text;
+    in-out property <string> cache-count-text;
+
+    // 详情弹窗
+    in-out property <bool> detail-open: false;
+    in-out property <int> detail-idx: -1;
+    in-out property <string> d-title;
+    in-out property <string> d-category;
+    in-out property <string> d-status;
+    in-out property <int> d-tone: 0;
+    in-out property <string> d-action;
+    in-out property <bool> d-can-install: false;
+    in-out property <bool> d-has-url: false;
+    in-out property <string> d-install-label: "安装";
+
+    // 确认弹窗
+    in-out property <bool> confirm-open: false;
+    in-out property <int> confirm-idx: -1;
+    in-out property <string> confirm-title;
+    in-out property <string> confirm-note;
+
+    callback scan-clicked();
+    callback open-cat(int);
+    callback go-home();
+    callback set-filter(int);
+    callback open-item(int);
+    callback close-detail();
+    callback detail-install(int);
+    callback open-url(int);
+    callback copy-info(int);
+    callback confirm-yes(int);
+    callback confirm-no();
+    callback open-page(int);
+    callback export-report();
+    callback open-data-dir();
+    callback open-cache-dir();
+    callback clear-cache();
+    callback open-log-dir();
+
+    VerticalLayout {
+        // 顶部栏
+        Rectangle {
+            height: 64px;
+            background: #ffffff;
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 10px;
+                // 品牌标记：方块拼合
+                Rectangle {
+                    width: 30px;
+                    height: 30px;
+                    border-radius: 7px;
+                    background: #111111;
+                    Rectangle { x: 6px; y: 6px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
+                    Rectangle { x: 16px; y: 6px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
+                    Rectangle { x: 6px; y: 16px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
+                    Rectangle { x: 16px; y: 16px; width: 8px; height: 8px; border-radius: 2px; background: #111111; border-width: 1px; border-color: #ffffff; }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    Text { text: "运行环境集成助手"; font-size: 16px; font-weight: 700; color: #111111; }
+                    Text { text: "只读检测 · 官方来源 · 可复验"; font-size: 11px; color: #9a9a9a; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                MButton {
+                    label: root.scan-btn-text;
+                    primary: true;
+                    btn-w: 108px;
+                    disabled: root.scanning || root.busy;
+                    clicked => { root.scan-clicked(); }
+                }
+                MButton {
+                    label: "导出报告";
+                    btn-w: 92px;
+                    disabled: root.scanning || root.busy;
+                    clicked => { root.export-report(); }
+                }
+                MButton {
+                    label: "数据目录";
+                    btn-w: 92px;
+                    clicked => { root.open-data-dir(); }
+                }
+            }
+        }
+        Rectangle { height: 1px; background: #e8e8e8; }
+
+        // ── 首页 ──
+        if root.page == 0 : VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 18px;
+            padding-bottom: 14px;
+            spacing: 14px;
+            vertical-stretch: 1;
+
+            Rectangle {
+                height: 64px;
+                border-radius: 10px;
+                background: #fafafa;
+                border-width: 1px;
+                border-color: #eeeeee;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    spacing: 10px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 3px;
+                        Text { text: root.summary-line; font-size: 14px; font-weight: 600; color: #1a1a1a; vertical-alignment: center; }
+                        Text { text: root.last-scan-text; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    if root.busy : Text { text: root.busy-text; font-size: 12px; color: #111111; vertical-alignment: center; }
+                }
+            }
+
+            Text { text: "七大类运行环境"; font-size: 14px; font-weight: 700; color: #111111; }
+
+            ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 12px;
+                    padding-bottom: 8px;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[0].id); } }
+                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[1].id); } }
+                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[2].id); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[3].id); } }
+                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[4].id); } }
+                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[5].id); } }
+                    }
+                    HorizontalLayout {
+                        spacing: 12px;
+                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[6].id); } }
+                        Rectangle { horizontal-stretch: 1; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                MButton { label: "最近操作记录"; btn-w: 130px; btn-h: 34px; small: true; clicked => { root.open-page(2); } }
+                MButton { label: "离线缓存"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.open-page(3); } }
+                MButton { label: "设置与信息"; btn-w: 110px; btn-h: 34px; small: true; clicked => { root.open-page(4); } }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: "点击卡片进入分类详情"; font-size: 12px; color: #9a9a9a; vertical-alignment: center; }
+            }
+        }
+
+        // ── 分类详情页 ──
+        if root.page == 1 : VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 16px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: root.cat-title; font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: root.cat-desc; font-size: 12px; color: #8a8a8a; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.cat-count-text; font-size: 12px; color: #7a7a7a; vertical-alignment: center; }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                FilterChip { label: "全部"; btn-w: 60px; active: root.filter == 0; clicked => { root.set-filter(0); } }
+                FilterChip { label: "缺失"; btn-w: 60px; active: root.filter == 1; clicked => { root.set-filter(1); } }
+                FilterChip { label: "可更新"; btn-w: 72px; active: root.filter == 4; clicked => { root.set-filter(4); } }
+                FilterChip { label: "已安装"; btn-w: 72px; active: root.filter == 2; clicked => { root.set-filter(2); } }
+                FilterChip { label: "未知"; btn-w: 60px; active: root.filter == 3; clicked => { root.set-filter(3); } }
+            }
+            if root.rows.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: "没有符合条件的条目"; font-size: 14px; color: #999999; horizontal-alignment: center; }
+                    Text { text: "可以切换上方筛选查看其它状态"; font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                }
+            }
+            if root.rows.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 8px;
+                    padding-bottom: 8px;
+                    for r in root.rows : ItemCardView {
+                        item: r;
+                        activated(idx) => { root.open-item(idx); }
+                    }
+                }
+            }
+        }
+
+        // ── 历史记录页 ──
+        if root.page == 2 : VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 16px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "最近操作记录"; font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: "只记录本机做过的安装/校验结果，不联网上报"; font-size: 12px; color: #8a8a8a; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                MButton { label: "打开日志目录"; btn-w: 116px; btn-h: 32px; small: true; clicked => { root.open-log-dir(); } }
+            }
+            if root.history-rows.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    Text { text: "还没有操作记录"; font-size: 14px; color: #999999; horizontal-alignment: center; }
+                }
+            }
+            if root.history-rows.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 8px;
+                    padding-bottom: 8px;
+                    alignment: start;
+                    for h in root.history-rows : Rectangle {
+                        height: 74px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: h.time; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                    Text { text: h.title; font-size: 14px; font-weight: 600; color: #111111; vertical-alignment: center; overflow: elide; }
+                                }
+                                Text { text: h.detail; font-size: 12px; color: #777777; overflow: elide; }
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                HorizontalLayout {
+                                    alignment: end;
+                                    Rectangle {
+                                        height: 24px;
+                                        border-radius: 6px;
+                                        background: h.ok ? #f1f1f1 : #111111;
+                                        HorizontalLayout {
+                                            padding-left: 10px;
+                                            padding-right: 10px;
+                                            Text { text: h.result; font-size: 12px; font-weight: 600; color: h.ok ? #222222 : #ffffff; vertical-alignment: center; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 离线缓存页 ──
+        if root.page == 3 : VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 16px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "离线缓存"; font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: "已下载的官方安装包缓存在 data\\downloads，可复制到离线机器使用；每次安装前都会重新校验"; font-size: 12px; color: #8a8a8a; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                MButton { label: "打开缓存目录"; btn-w: 116px; btn-h: 32px; small: true; clicked => { root.open-cache-dir(); } }
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                Text { text: root.cache-size-text; font-size: 13px; color: #444444; vertical-alignment: center; }
+                Rectangle { horizontal-stretch: 1; }
+                MButton { label: "清理缓存"; btn-w: 92px; btn-h: 30px; small: true; clicked => { root.clear-cache(); } }
+            }
+            if root.cache-rows.length == 0 : Rectangle {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text { text: "缓存目录目前是空的"; font-size: 14px; color: #999999; horizontal-alignment: center; }
+                    Text { text: "点击 A 级条目的「安装」并确认后，官方安装包会下载到这里"; font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                }
+            }
+            if root.cache-rows.length > 0 : ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 8px;
+                    padding-bottom: 8px;
+                    alignment: start;
+                    for c in root.cache-rows : Rectangle {
+                        height: 76px;
+                        border-radius: 10px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        VerticalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            padding-top: 10px;
+                            padding-bottom: 10px;
+                            spacing: 5px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: c.name; font-size: 14px; font-weight: 600; color: #111111; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                                Text { text: c.size; font-size: 12px; color: #555555; vertical-alignment: center; }
+                            }
+                            Text { text: "SHA-256  " + c.hash; font-size: 11px; color: #8a8a8a; font-family: "Consolas"; overflow: elide; }
+                            Text { text: c.source; font-size: 11px; color: #9a9a9a; overflow: elide; }
+                        }
+                    }
+                }
+            }
+        }
+
+        // ── 设置与信息页 ──
+        if root.page == 4 : VerticalLayout {
+            padding-left: 28px;
+            padding-right: 28px;
+            padding-top: 16px;
+            padding-bottom: 12px;
+            spacing: 12px;
+            vertical-stretch: 1;
+            HorizontalLayout {
+                spacing: 12px;
+                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                VerticalLayout {
+                    spacing: 2px;
+                    Text { text: "设置与信息"; font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: "v1.0 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                width: 100%;
+                VerticalLayout {
+                    spacing: 12px;
+                    padding-bottom: 8px;
+                    alignment: start;
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 6px;
+                            Text { text: "本机与规则库"; font-size: 14px; font-weight: 700; color: #111111; }
+                            KVRow { k: "操作系统"; v: root.sys-info; }
+                            KVRow { k: "程序版本"; v: "v0.1.0（MVP 骨架）"; }
+                            KVRow { k: "规则库"; v: root.rules-version; }
+                            KVRow { k: "数据目录"; v: root.data-dir; }
+                            KVRow { k: "下载缓存"; v: root.cache-size-text; }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 8px;
+                            Text { text: "默认行为（按任务书推荐值，固定不可自动更改）"; font-size: 14px; font-weight: 700; color: #111111; }
+                            Text { text: "· 自动安装只做 A 级，B 级只给官方入口，C 级只读；大类 6 驱动永久只读，绝不自动装驱动。"; font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: "· 默认不联网遥测、不自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"; font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: "· 只从官方白名单域名下载；校验 Authenticode 签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。"; font-size: 12px; color: #555555; wrap: word-wrap; }
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        MButton { label: "打开数据目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-data-dir(); } }
+                        MButton { label: "打开缓存目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-cache-dir(); } }
+                        MButton { label: "打开日志目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-log-dir(); } }
+                        MButton { label: "导出报告"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.export-report(); } }
+                    }
+                }
+            }
+        }
+
+        // 底部状态栏
+        Rectangle {
+            height: 1px;
+            background: #e8e8e8;
+        }
+        Rectangle {
+            height: 34px;
+            background: #fbfbfb;
+            HorizontalLayout {
+                padding-left: 28px;
+                padding-right: 28px;
+                spacing: 12px;
+                Text { text: root.status-text; font-size: 12px; color: #444444; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                Text { text: "规则库 v" + root.rules-version + " · 仅本地只读扫描 · 无遥测"; font-size: 11px; color: #9a9a9a; vertical-alignment: center; }
+            }
+        }
+    }
+
+    // ── 条目详情弹窗 ──
+    if root.detail-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #66000000;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 680px;
+                    height: 610px;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #dcdcdc;
+                    VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 20px;
+                        padding-bottom: 18px;
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            VerticalLayout {
+                                spacing: 3px;
+                                horizontal-stretch: 1;
+                                Text { text: root.d-title; font-size: 19px; font-weight: 700; color: #111111; wrap: word-wrap; }
+                                Text { text: root.d-category; font-size: 12px; color: #8a8a8a; }
+                            }
+                            VerticalLayout {
+                                HorizontalLayout {
+                                    alignment: end;
+                                    StatusTag { label: root.d-status; tone: root.d-tone; }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                spacing: 2px;
+                                for f in root.detail-rows : KVRow { k: f.label; v: f.value; }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            if root.d-can-install : MButton {
+                                label: root.d-install-label;
+                                primary: true;
+                                btn-w: 128px;
+                                clicked => { root.detail-install(root.detail-idx); }
+                            }
+                            if root.d-has-url : MButton {
+                                label: "打开官方页面";
+                                btn-w: 124px;
+                                clicked => { root.open-url(root.detail-idx); }
+                            }
+                            MButton { label: "复制检测信息"; btn-w: 124px; clicked => { root.copy-info(root.detail-idx); } }
+                            Rectangle { horizontal-stretch: 1; }
+                            MButton { label: "关闭"; btn-w: 80px; clicked => { root.close-detail(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 安装确认弹窗 ──
+    if root.confirm-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #66000000;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 640px;
+                    height: 490px;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #dcdcdc;
+                    VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 20px;
+                        padding-bottom: 18px;
+                        spacing: 12px;
+                        Text { text: root.confirm-title; font-size: 18px; font-weight: 700; color: #111111; }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                spacing: 2px;
+                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        Text { text: root.confirm-note; font-size: 12px; color: #666666; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle { horizontal-stretch: 1; }
+                            MButton { label: "取消"; btn-w: 88px; clicked => { root.confirm-no(); } }
+                            MButton { label: "确认下载并安装"; primary: true; btn-w: 150px; clicked => { root.confirm-yes(root.confirm-idx); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

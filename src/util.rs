@@ -1,0 +1,353 @@
+use std::ffi::OsStr;
+use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use winreg::enums::*;
+use winreg::RegKey;
+
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+pub fn hklm() -> RegKey {
+    RegKey::predef(HKEY_LOCAL_MACHINE)
+}
+pub fn hkcu() -> RegKey {
+    RegKey::predef(HKEY_CURRENT_USER)
+}
+
+pub fn get_str(root: &RegKey, path: &str, name: &str) -> Option<String> {
+    let k = root.open_subkey(path).ok()?;
+    k.get_value::<String, _>(name).ok()
+}
+
+pub fn get_u32(root: &RegKey, path: &str, name: &str) -> Option<u32> {
+    let k = root.open_subkey(path).ok()?;
+    k.get_value::<u32, _>(name).ok()
+}
+
+pub fn get_default(root: &RegKey, path: &str) -> Option<String> {
+    let k = root.open_subkey(path).ok()?;
+    k.get_value::<String, _>("").ok()
+}
+
+pub fn subkeys(root: &RegKey, path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(k) = root.open_subkey(path) {
+        for sk in k.enum_keys() {
+            if let Ok(name) = sk {
+                out.push(name);
+            }
+        }
+    }
+    out
+}
+
+pub fn value_names(root: &RegKey, path: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(k) = root.open_subkey(path) {
+        for v in k.enum_values() {
+            if let Ok((name, _)) = v {
+                if !name.is_empty() {
+                    out.push(name);
+                }
+            }
+        }
+    }
+    out
+}
+
+pub fn key_exists(root: &RegKey, path: &str) -> bool {
+    root.open_subkey(path).is_ok()
+}
+
+/// 在 PATH 环境变量中查找可执行文件
+pub fn find_in_path(exe: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join(exe);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
+/// 读 App Paths 注册表项（HKLM 64、HKLM 32、HKCU）
+pub fn app_path(exe: &str) -> Option<PathBuf> {
+    let bases = [
+        (hklm(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths"),
+        (hklm(), "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths"),
+        (hkcu(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths"),
+    ];
+    for (root, base) in bases {
+        let p = format!("{}\\{}", base, exe);
+        if let Some(v) = get_default(&root, &p) {
+            let v = v.trim().trim_matches('"').to_string();
+            let path = PathBuf::from(&v);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+pub fn system_root() -> PathBuf {
+    PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string()))
+}
+
+pub fn system32() -> PathBuf {
+    system_root().join("System32")
+}
+
+pub fn syswow64() -> PathBuf {
+    system_root().join("SysWOW64")
+}
+
+pub fn program_files() -> PathBuf {
+    PathBuf::from(std::env::var("ProgramFiles").unwrap_or_else(|_| "C:\\Program Files".to_string()))
+}
+
+pub fn program_files_x86() -> PathBuf {
+    PathBuf::from(std::env::var("ProgramFiles(x86)").unwrap_or_else(|_| "C:\\Program Files (x86)".to_string()))
+}
+
+pub fn local_app_data() -> PathBuf {
+    PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_else(|_| "C:\\Users\\Public".to_string()))
+}
+
+/// 读取 exe/dll 的文件版本（VS_FIXEDFILEINFO）
+pub fn file_version(path: &Path) -> Option<String> {
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+    };
+    if !path.is_file() {
+        return None;
+    }
+    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(std::iter::once(0)).collect();
+    unsafe {
+        let mut handle: u32 = 0;
+        let size = GetFileVersionInfoSizeW(wide.as_ptr(), &mut handle);
+        if size == 0 {
+            return None;
+        }
+        let mut buf = vec![0u8; size as usize];
+        if GetFileVersionInfoW(wide.as_ptr(), 0, size, buf.as_mut_ptr() as *mut _) == 0 {
+            return None;
+        }
+        let sub: Vec<u16> = "\\".encode_utf16().chain(std::iter::once(0)).collect();
+        let mut ptr: *mut core::ffi::c_void = std::ptr::null_mut();
+        let mut len: u32 = 0;
+        if VerQueryValueW(buf.as_ptr() as *const _, sub.as_ptr(), &mut ptr, &mut len) == 0 {
+            return None;
+        }
+        if ptr.is_null() || len < 16 {
+            return None;
+        }
+        let ffi = ptr as *const u32;
+        let ms = *ffi.add(2);
+        let ls = *ffi.add(3);
+        Some(format!("{}.{}.{}.{}", ms >> 16, ms & 0xffff, ls >> 16, ls & 0xffff))
+    }
+}
+
+/// 解码 PowerShell 输出：优先 UTF-8，其次按系统 ANSI(GBK) 兜底
+pub fn decode_console(bytes: &[u8]) -> String {
+    match std::str::from_utf8(bytes) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            let lossy = String::from_utf8_lossy(bytes).to_string();
+            lossy
+        }
+    }
+}
+
+/// 运行一段 PowerShell（只读查询/校验用），返回 stdout（失败时带 stderr）
+pub fn run_ps(script: &str) -> Result<String, String> {
+    let wrapped = format!(
+        "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; {}",
+        script
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &wrapped])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| format!("无法启动 PowerShell：{}", e))?;
+    let stdout = decode_console(&out.stdout).trim().to_string();
+    if out.status.success() {
+        Ok(stdout)
+    } else {
+        let stderr = decode_console(&out.stderr).trim().to_string();
+        Err(if stderr.is_empty() { format!("PowerShell 退出码 {:?}", out.status.code()) } else { stderr })
+    }
+}
+
+/// 用系统默认程序打开 URL 或文件夹
+pub fn open_path(target: &str) {
+    let _ = Command::new("cmd")
+        .args(["/C", "start", "", target])
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+}
+
+/// 打开资源管理器并定位到目录
+pub fn open_dir(dir: &Path) {
+    let _ = Command::new("explorer.exe").arg(dir).spawn();
+}
+
+/// 复制文本到剪贴板（通过 clip 命令的标准输入）
+pub fn copy_to_clipboard(text: &str) -> bool {
+    use std::io::Write;
+    use std::process::Stdio;
+    let child = Command::new("cmd")
+        .args(["/C", "clip"])
+        .stdin(Stdio::piped())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    match child {
+        Ok(mut c) => {
+            if let Some(mut stdin) = c.stdin.take() {
+                // clip 按系统 ANSI 代码页接收，转成 UTF-16LE 用 PowerShell Set-Clipboard 更稳
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            let _ = c.wait();
+            // 用 PowerShell 再写一遍，保证中文不乱码
+            let escaped = text.replace('\'', "''");
+            run_ps(&format!("Set-Clipboard -Value '{}'", escaped)).is_ok()
+        }
+        Err(_) => false,
+    }
+}
+
+/// 系统版本信息
+pub fn os_info() -> String {
+    let name = get_str(&hklm(), "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "ProductName")
+        .unwrap_or_else(|| "Windows".to_string());
+    let build = get_str(&hklm(), "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "CurrentBuild")
+        .unwrap_or_default();
+    let disp = get_str(&hklm(), "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion", "DisplayVersion")
+        .unwrap_or_default();
+    let mut s = name;
+    if build.parse::<u32>().map(|b| b >= 22000).unwrap_or(false) {
+        s = s.replace("Windows 10", "Windows 11");
+    }
+    if !disp.is_empty() {
+        s.push_str(&format!(" {}", disp));
+    }
+    if !build.is_empty() {
+        s.push_str(&format!("（Build {}）", build));
+    }
+    s
+}
+
+pub fn is_admin() -> bool {
+    run_ps("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)").map(|s| s.trim() == "True").unwrap_or(false)
+}
+
+/// 卸载项索引
+#[derive(Clone, Debug, Default)]
+pub struct UninstallEntry {
+    pub name: String,
+    pub version: String,
+    pub publisher: String,
+    pub location: String,
+}
+
+pub struct UninstallIndex {
+    pub entries: Vec<UninstallEntry>,
+}
+
+impl UninstallIndex {
+    pub fn load() -> Self {
+        let mut entries = Vec::new();
+        let sources = [
+            (hklm(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+            (hklm(), "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+            (hkcu(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        ];
+        for (root, base) in sources {
+            let names = subkeys(&root, base);
+            for n in names {
+                let p = format!("{}\\{}", base, n);
+                let name = get_str(&root, &p, "DisplayName").unwrap_or_default();
+                if name.is_empty() {
+                    continue;
+                }
+                let version = get_str(&root, &p, "DisplayVersion").unwrap_or_default();
+                let publisher = get_str(&root, &p, "Publisher").unwrap_or_default();
+                let location = get_str(&root, &p, "InstallLocation").unwrap_or_default();
+                entries.push(UninstallEntry { name, version, publisher, location });
+            }
+        }
+        UninstallIndex { entries }
+    }
+
+    pub fn find(&self, needle: &str) -> Option<&UninstallEntry> {
+        let n = needle.to_lowercase();
+        self.entries.iter().find(|e| e.name.to_lowercase().contains(&n))
+    }
+
+    pub fn find_all(&self, needle: &str) -> Vec<&UninstallEntry> {
+        let n = needle.to_lowercase();
+        self.entries.iter().filter(|e| e.name.to_lowercase().contains(&n)).collect()
+    }
+}
+
+/// 列出目录中用版本号命名的子目录（如 8.0.1、v12.4），按版本排序取最大
+pub fn version_dirs(dir: &Path, prefix: &str) -> Option<String> {
+    let rd = std::fs::read_dir(dir).ok()?;
+    let mut vers: Vec<String> = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_string();
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false)
+            && name.starts_with(prefix)
+            && name.chars().next().map(|c| c.is_ascii_digit()).unwrap_or(false)
+        {
+            vers.push(name);
+        }
+    }
+    vers.sort_by(|a, b| ver_key(a).cmp(&ver_key(b)));
+    vers.pop()
+}
+
+pub fn ver_key(v: &str) -> Vec<u32> {
+    v.trim_start_matches('v')
+        .split('.')
+        .filter_map(|p| p.chars().take_while(|c| c.is_ascii_digit()).collect::<String>().parse::<u32>().ok())
+        .collect()
+}
+
+/// 解析 "14.42.34438" → (14, 42)
+pub fn major_minor(v: &str) -> (u32, u32) {
+    let mut it = v.split('.');
+    let a = it.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
+    let b = it.next().and_then(|s| s.trim().parse::<u32>().ok()).unwrap_or(0);
+    (a, b)
+}
+
+/// 目录大小（MB）
+pub fn dir_size_mb(dir: &Path) -> f64 {
+    let mut total = 0u64;
+    for e in walkdir::WalkDir::new(dir).into_iter().flatten() {
+        if e.file_type().is_file() {
+            if let Ok(m) = e.metadata() {
+                total += m.len();
+            }
+        }
+    }
+    total as f64 / 1024.0 / 1024.0
+}
+
+/// 把文件名从 URL 路径里取出来
+pub fn url_file_name(url: &str) -> String {
+    let no_q = url.split('?').next().unwrap_or(url);
+    let name = no_q.rsplit('/').next().unwrap_or(no_q);
+    if name.is_empty() { "download.bin".to_string() } else { name.to_string() }
+}
+
+pub fn url_host(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://").or_else(|| url.strip_prefix("http://"))?;
+    let host = rest.split('/').next()?;
+    Some(host.split('@').next().unwrap_or(host).split(':').next().unwrap_or(host).to_lowercase())
+}

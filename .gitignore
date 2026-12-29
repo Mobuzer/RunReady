@@ -1,0 +1,13 @@
+# 编译产物
+/target/
+
+# 运行数据与日志（绿色便携：只存在本机，不入库）
+/data/
+/logs/
+
+# 系统与编辑器杂项
+Thumbs.db
+Desktop.ini
+.DS_Store
+*.swp
+*.tmp

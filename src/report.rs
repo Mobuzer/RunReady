@@ -1,0 +1,119 @@
+use crate::model::*;
+use crate::rules::Rules;
+use crate::util::*;
+use chrono::Local;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
+
+fn esc(s: &str) -> String {
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+}
+
+pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, PathBuf), String> {
+    let dir = root.join("data").join("reports");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("创建报告目录失败：{}", e))?;
+    let now = Local::now();
+    let ts = now.format("%Y%m%d-%H%M%S").to_string();
+    let time_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let host = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "未知".to_string());
+    let os = os_info();
+
+    let mut summary = (0, 0, 0, 0);
+    for it in items {
+        match it.status {
+            Status::Installed => summary.0 += 1,
+            Status::Missing => summary.1 += 1,
+            Status::Outdated => summary.2 += 1,
+            Status::Unknown => summary.3 += 1,
+        }
+    }
+
+    // ── JSON ──
+    let mut cats_json = Vec::new();
+    for c in CATS.iter() {
+        let arr: Vec<serde_json::Value> = items
+            .iter()
+            .filter(|i| i.category == c.id)
+            .map(|i| {
+                serde_json::json!({
+                    "id": i.id, "name": i.name, "arch": i.arch, "version": i.version,
+                    "status": i.status.label(), "basis": i.basis, "path": i.path,
+                    "level": i.level.label(), "action": i.action
+                })
+            })
+            .collect();
+        cats_json.push(serde_json::json!({ "id": c.id, "name": c.name, "items": arr }));
+    }
+    let json = serde_json::json!({
+        "tool": "运行环境集成助手",
+        "version": env!("CARGO_PKG_VERSION"),
+        "time": time_str,
+        "machine": { "name": host, "os": os },
+        "rules_version": rules.rules_version,
+        "summary": { "total": items.len(), "installed": summary.0, "missing": summary.1, "outdated": summary.2, "unknown": summary.3 },
+        "categories": cats_json
+    });
+    let json_path = dir.join(format!("report-{}.json", ts));
+    std::fs::write(&json_path, serde_json::to_string_pretty(&json).unwrap_or_default()).map_err(|e| format!("写 JSON 报告失败：{}", e))?;
+
+    // ── HTML ──
+    let mut h = String::new();
+    let _ = write!(
+        h,
+        r#"<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>运行环境报告 {time}</title>
+<style>
+*{{box-sizing:border-box}}
+body{{margin:0;background:#fff;color:#111;font-family:"Microsoft YaHei UI","Microsoft YaHei",sans-serif;padding:40px 48px;}}
+h1{{font-size:24px;font-weight:700;margin:0 0 6px;}}
+.sub{{color:#666;font-size:13px;margin-bottom:22px;}}
+.sum{{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:26px;}}
+.pill{{border:1px solid #d9d9d9;border-radius:999px;padding:6px 14px;font-size:13px;}}
+.pill b{{font-weight:600;margin-left:4px;}}
+.cat{{margin:26px 0 10px;font-size:17px;font-weight:600;border-bottom:1px solid #e5e5e5;padding-bottom:8px;}}
+table{{width:100%;border-collapse:collapse;font-size:13px;}}
+th{{text-align:left;color:#777;font-weight:500;padding:8px 10px;border-bottom:1px solid #e5e5e5;white-space:nowrap;}}
+td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
+.st{{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;white-space:nowrap;}}
+.s0{{background:#f1f1f1;color:#333;}}
+.s1{{background:#111;color:#fff;}}
+.s2{{background:#fafafa;color:#888;border:1px dashed #cfcfcf;}}
+.s3{{border:1px solid #111;color:#111;}}
+.mono{{font-family:Consolas,"Courier New",monospace;font-size:12px;color:#555;word-break:break-all;}}
+.foot{{margin-top:34px;color:#888;font-size:12px;border-top:1px solid #e5e5e5;padding-top:12px;}}
+</style></head><body>"#,
+        time = esc(&time_str)
+    );
+    let _ = write!(h, "<h1>运行环境报告</h1><div class=\"sub\">生成时间：{}　·　主机：{}　·　系统：{}　·　规则库 v{}　·　只读扫描，未修改系统</div>", esc(&time_str), esc(&host), esc(&os), esc(&rules.rules_version));
+    let _ = write!(
+        h,
+        "<div class=\"sum\"><span class=\"pill\">共<b>{}</b></span><span class=\"pill\">已安装<b>{}</b></span><span class=\"pill\">缺失<b>{}</b></span><span class=\"pill\">可更新<b>{}</b></span><span class=\"pill\">未知<b>{}</b></span></div>",
+        items.len(), summary.0, summary.1, summary.2, summary.3
+    );
+    for c in CATS.iter() {
+        let list: Vec<&Item> = items.iter().filter(|i| i.category == c.id).collect();
+        if list.is_empty() {
+            continue;
+        }
+        let _ = write!(h, "<div class=\"cat\">{}　{}</div>", esc(c.code), esc(c.name));
+        let _ = write!(h, "<table><tr><th style=\"width:24%\">条目</th><th style=\"width:8%\">状态</th><th style=\"width:7%\">架构</th><th style=\"width:13%\">版本</th><th style=\"width:8%\">级别</th><th>检测依据</th></tr>");
+        for i in list {
+            let _ = write!(
+                h,
+                "<tr><td><b>{}</b><div class=\"mono\">{}</div></td><td><span class=\"st s{}\">{}</span></td><td>{}</td><td>{}</td><td>{}</td><td class=\"mono\">{}</td></tr>",
+                esc(&i.name),
+                esc(if i.action.is_empty() { "" } else { &i.action }),
+                i.status.tone(),
+                esc(i.status.label()),
+                esc(&i.arch),
+                esc(if i.version.is_empty() { "—" } else { &i.version }),
+                esc(i.level.label()),
+                esc(&i.basis)
+            );
+        }
+        let _ = write!(h, "</table>");
+    }
+    let _ = write!(h, "<div class=\"foot\">由「运行环境集成助手」导出 · 本报告仅包含只读检测结果 · 默认无遥测、不上传</div></body></html>");
+    let html_path = dir.join(format!("report-{}.html", ts));
+    std::fs::write(&html_path, h).map_err(|e| format!("写 HTML 报告失败：{}", e))?;
+    Ok((json_path, html_path))
+}

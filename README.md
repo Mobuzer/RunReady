@@ -1,0 +1,89 @@
+# 运行环境集成助手（Runtime Env Assistant）
+
+Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告诉你「缺什么、装什么、从哪装、装完怎么验」。
+原生 **Rust + Slint**，黑白极简界面；数据全部保存在程序目录 `data\`，无账号、无遥测、不上传清单。
+
+> 详细需求见 `任务书.md`；设计取舍与技术栈记录见 `docs/开发说明.md`。
+
+## 当前版本：v0.1.0（MVP 骨架）
+
+已实现：
+
+- **七大类 / 56 项只读检测**（约 2–3 秒）：C/C++ 运行库、语言与框架运行时、界面框架与浏览器内核、图形/多媒体与 AI、数据库与办公、驱动与硬件接口、外部工具与服务依赖。
+- **三级处置**：A 级可确认后由程序下载并安装；B 级只给官方入口/引导；C 级只读。大类 6（驱动/硬件）全部只读，**永不自动装驱动**。
+- **首页**：分类卡片 + 汇总条；**分类详情页**：状态筛选（全部/缺失/可更新/已安装/未知）与条目列表；**条目详情弹窗**：依据、来源、大小、是否重启、卸载方式、官方页面等；**安装确认弹窗**：安装前把来源/校验/风险/是否需要管理员权限/是否重启和完整流程摆清楚。
+- **A 级安装流程**（代码已实现，见 `src/install.rs`）：白名单 https 域名 → 下载到 `data\downloads\<id>\` → SHA-256（规则库有则必比）→ Authenticode 签名校验 → UAC 提权执行，执行前尝试创建系统还原点并写 `data\last_restore.txt` → 安装后**全量重扫复验**，退出码为 0 但复验仍缺失仍判失败 → 写历史与日志。
+- **最近操作记录 / 离线缓存 / 设置与信息** 三页；**导出报告**（同时生成同名 `.json` 与 `.html` 到 `data\reports\`）。
+- **绿色便携**：所有数据都在程序目录 `data\`、`logs\` 下。
+
+尚未做 / 待补：
+
+- 真实 A 级安装全流程尚未在本机实际点击执行过（避免擅自改动系统）。
+- 规则库里的下载地址/版本号（如 Python 3.13.0、winget 包 id）需按官方最新情况回归。
+- 一键「全部修复」、托盘、自动更新规则库、安装包（MSI/NSIS）等未做。
+
+## 目录结构
+
+```
+运行环境集成助手\
+├─ Cargo.toml / Cargo.lock / build.rs
+├─ src\             Rust 源码（main / model / util / rules / scan / install / report）
+├─ ui\main.slint    Slint 界面（单文件，黑白极简）
+├─ rules\components.json   组件与处置规则库（schema 1，rules_version 1.0.0）
+├─ assets\icon.ico  程序图标（黑白极简、透明底：拼合模块 + 对勾）
+├─ tools\           make-icon.ps1（生成图标）/ embed-icon.ps1（把图标写进 exe 资源）
+├─ docs\开发说明.md  技术栈、图标与界面风格约定
+├─ data\            运行数据（scan_cache / history / reports / downloads / last_restore）
+├─ logs\            运行日志 app-YYYYMMDD.log
+└─ target\          编译产物（不入库）
+```
+
+## 构建与运行
+
+工具链都在 D 盘（不在系统 PATH 里，先在当前 PowerShell 里拼上）：
+
+```powershell
+$env:Path = "D:\A1\rust\cargo\bin;D:\AIBuildTools\VSBuildTools;" + $env:Path
+cd D:\运行环境集成助手
+
+cargo build                 # 调试版：target\debug\runtime-env-assistant.exe
+cargo build --release       # 发布版：target\release\runtime-env-assistant.exe
+
+# 把 assets\icon.ico 写进 exe 资源（先确保该 exe 没在运行）
+pwsh tools\embed-icon.ps1 -Exe target\release\runtime-env-assistant.exe
+# 重新生成图标（改图形后）
+pwsh tools\make-icon.ps1
+```
+
+## 数据落盘（全部在程序目录下）
+
+| 路径 | 说明 |
+| --- | --- |
+| `data\scan_cache.json` | 上一次扫描快照（启动先展示缓存，再后台刷新） |
+| `data\history.json` | 本机做过的安装/校验结果 |
+| `data\reports\report-*.json\|html` | 导出的检测报告 |
+| `data\downloads\{id}\` | 已下载的官方安装包缓存（离线可用；每次安装前重新校验） |
+| `data\last_restore.txt` | 最近一次安装前尝试创建系统还原点的结果 |
+| `logs\app-YYYYMMDD.log` | 运行日志 |
+
+## 规则库
+
+- 版本 `rules_version: 1.0.0`，56 个组件，字段：`id / name / cat / level / arch / detect / source / url / winget / args / sha256 / size_mb / reboot / uninstall / homepage / note` 等，见 `rules\components.json`。
+- 下载域名必须在 `allowed_domains` 白名单内（微软、Python、Node.js、Git、7-Zip、FFmpeg、ImageMagick 等官方站点）。
+- `sha256` 目前全部留空：规则库未提供哈希时，以 Authenticode 签名校验为准并如实记日志；补全哈希后会自动强校验。
+
+## 界面验收与调试
+
+`data\shot.ps1` 是本机验收用的整窗截图脚本（不在版本库内），程序支持三个调试用环境变量（不影响正常使用）：
+
+- `REA_START_PAGE=0..4` 启动直接到指定页；
+- `REA_START_CAT=1..7` 启动直接进指定分类；
+- `REA_DEMO_DETAIL=<索引>` 启动直接打开某条目详情（加 `REA_DEMO_CONFIRM=1` 弹安装确认框）；
+- `REA_DEMO_EXPORT=1` 扫描完成后自动导出一次报告。
+
+## 安全边界
+
+- 默认只读扫描，不联网遥测、不自动更新规则库。
+- 任何安装都必须先在界面确认（展示来源、校验、风险、是否管理员、是否重启）。
+- 只从官方白名单域名下载；校验签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。
+- 驱动/硬件类（大类 6）永久只读，绝不自动安装驱动。
