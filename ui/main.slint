@@ -520,6 +520,14 @@ export component MainWindow inherits Window {
     in-out property <string> diag-msg;
     in-out property <[DiagRow]> diag-rows;
 
+    // 规则库独立更新（v1.1）
+    in-out property <string> rules-info;
+    in-out property <string> rules-msg;
+    in-out property <bool> rules-has-preview: false;
+    in-out property <string> rules-preview-title;
+    in-out property <string> rules-preview-text;
+    in-out property <length> settings-scroll-y: 0px;
+
     callback scan-clicked();
     callback open-cat(int);
     callback go-home();
@@ -554,6 +562,10 @@ export component MainWindow inherits Window {
     callback pick-diag();
     callback clear-diag();
     callback diag-open-item(string);
+    callback pick-rule-update();
+    callback apply-rule-update();
+    callback cancel-rule-update();
+    callback restore-builtin-rules();
 
     VerticalLayout {
         // 顶部栏
@@ -959,6 +971,7 @@ export component MainWindow inherits Window {
             ScrollView {
                 vertical-stretch: 1;
                 width: 100%;
+                content-y <=> root.settings-scroll-y;
                 VerticalLayout {
                     spacing: 12px;
                     padding-bottom: 8px;
@@ -1008,6 +1021,54 @@ export component MainWindow inherits Window {
                                 MButton { label: "保存设置"; primary: true; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.save-settings(); } }
                                 MButton { label: "恢复默认"; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.reset-settings(); } }
                                 Text { text: root.settings-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "规则库独立更新"; font-size: 14px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                Text { text: root.rules-info; font-size: 12px; color: #666666; vertical-alignment: center; overflow: elide; }
+                            }
+                            Text { text: "更新包必须通过内置公钥签名校验，并再次核对官方域名白名单与驱动/办公只读红线；应用前列出将变更的条目，由你确认后才写入，自动备份旧规则到 data\\rules-backups\\。"; font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                height: 34px;
+                                MButton { label: "导入规则更新包"; btn-w: 132px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-rule-update(); } }
+                                MButton { label: "恢复内置规则"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.restore-builtin-rules(); } }
+                                Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            }
+                            if root.rules-has-preview : Rectangle {
+                                border-radius: 10px;
+                                border-width: 1px;
+                                border-color: #d0d0d0;
+                                background: #fafafa;
+                                VerticalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    padding-top: 12px;
+                                    padding-bottom: 12px;
+                                    spacing: 7px;
+                                    Text { text: root.rules-preview-title; font-size: 13px; font-weight: 700; color: #111111; }
+                                    Text { text: root.rules-preview-text; font-size: 12px; color: #444444; wrap: word-wrap; }
+                                    HorizontalLayout {
+                                        spacing: 10px;
+                                        height: 32px;
+                                        MButton { label: "确认应用更新"; primary: true; btn-w: 120px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
+                                        MButton { label: "放弃"; btn-w: 68px; btn-h: 30px; small: true; clicked => { root.cancel-rule-update(); } }
+                                    }
+                                }
                             }
                         }
                     }

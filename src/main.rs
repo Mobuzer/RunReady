@@ -10,6 +10,7 @@ mod model;
 mod offline;
 mod report;
 mod rules;
+mod rule_update;
 mod scan;
 mod settings;
 mod util;
@@ -208,6 +209,56 @@ fn refresh_cache_ui(ui: &MainWindow, root: &Path, store: &Arc<Mutex<Settings>>) 
     let mb = util::dir_size_mb(&base);
     ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
     ui.set_pref_summary(s.summary(root).into());
+}
+
+/// 规则库状态摘要（设置页展示）
+fn rule_info_text(r: &Rules) -> String {
+    format!(
+        "v{} · {} · {} 项 · 验签指纹 {}",
+        r.rules_version,
+        r.updated,
+        r.components.len(),
+        rule_update::signer_fingerprint()
+    )
+}
+
+/// 把待确认的规则更新写入预览区（不落盘）
+fn apply_rule_preview_ui(ui: &MainWindow, u: &rule_update::VerifiedUpdate) {
+    let p = &u.preview;
+    ui.set_rules_preview_title(
+        format!(
+            "待确认：规则库 v{} → v{}（{}，组件 {} → {} 项；变更 {} / 新增 {} / 移除 {}）",
+            p.old_version,
+            p.new_version,
+            p.updated,
+            p.components_before,
+            p.components_after,
+            p.changed.len(),
+            p.added.len(),
+            p.removed.len()
+        )
+        .into(),
+    );
+    let mut lines: Vec<String> = Vec::new();
+    if p.changed.is_empty() && p.added.is_empty() && p.removed.is_empty() && p.domain_notes.is_empty() {
+        lines.push("组件条目无字段变化（仅版本号 / 更新时间变化）".to_string());
+    }
+    if !p.changed.is_empty() {
+        lines.push(format!("变更（{}）：{}", p.changed.len(), p.changed.join("；")));
+    }
+    if !p.added.is_empty() {
+        lines.push(format!("新增（{}）：{}", p.added.len(), p.added.join("；")));
+    }
+    if !p.removed.is_empty() {
+        lines.push(format!("移除（{}）：{}", p.removed.len(), p.removed.join("；")));
+    }
+    if !p.domain_notes.is_empty() {
+        lines.push(format!("白名单域名：{}", p.domain_notes.join("；")));
+    }
+    lines.push(format!("签名校验通过 · 验签公钥指纹 {}", p.signer_fp));
+    ui.set_rules_preview_text(lines.join("\n").into());
+    ui.set_rules_has_preview(true);
+    ui.set_settings_scroll_y(-520.0);
 }
 
 /// 把软件诊断结果写入界面（关联当前扫描条目状态）
@@ -904,11 +955,13 @@ fn main() -> Result<(), slint::PlatformError> {
     prune_logs(&root);
     log_line(&root, "程序启动");
     let settings_store: Arc<Mutex<Settings>> = Arc::new(Mutex::new(settings::load(&root)));
+    let pending_rule_update: Arc<Mutex<Option<rule_update::VerifiedUpdate>>> = Arc::new(Mutex::new(None));
 
     let ui = MainWindow::new()?;
     let state: Arc<Mutex<ScanState>> = Arc::new(Mutex::new(ScanState::default()));
 
     ui.set_rules_version(rules.rules_version.clone().into());
+    ui.set_rules_info(rule_info_text(&rules).into());
     ui.set_data_dir(root.to_string_lossy().to_string().into());
     ui.set_sys_info(util::os_info().into());
     ui.set_status_text("就绪：默认只读扫描，不会修改系统".into());
@@ -1431,6 +1484,7 @@ fn main() -> Result<(), slint::PlatformError> {
             } else if p == 4 {
                 let s = settings_store.lock().unwrap().clone();
                 sync_settings_inputs(&ui, &s, &root);
+                ui.set_settings_scroll_y(0.0);
             } else if p == 5 {
                 if !ui.get_diag_has_result() {
                     ui.set_diag_msg("".into());
@@ -1771,9 +1825,184 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 回调：选择规则库更新包（后台验签 + 校验 → 展示变更预览，不落盘）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let pending = pending_rule_update.clone();
+        ui.on_pick_rule_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_rules_msg("有任务在执行，请稍候再导入".into());
+                return;
+            }
+            ui.set_busy(true);
+            ui.set_busy_text("请选择规则库更新包…".into());
+            ui.set_rules_msg("请选择规则库更新包…".into());
+            ui.set_status_text("规则库更新：请选择更新包文件…".into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let pending = pending.clone();
+            std::thread::spawn(move || {
+                let res = match util::pick_rule_package("选择规则库更新包（*.json / *.pkg / *.rea-rules）") {
+                    Some(p) => {
+                        let cur = Rules::load(&root);
+                        match std::fs::read(&p) {
+                            Ok(bytes) => match rule_update::verify_and_prepare(&cur, &bytes) {
+                                Ok(u) => {
+                                    log_line(
+                                        &root,
+                                        &format!(
+                                            "[rules] 更新包校验通过：{} → {}（变更 {} 新增 {} 移除 {}，文件 {}）",
+                                            u.preview.old_version, u.preview.new_version, u.preview.changed.len(), u.preview.added.len(), u.preview.removed.len(), p
+                                        ),
+                                    );
+                                    Ok(u)
+                                }
+                                Err(e) => {
+                                    log_line(&root, &format!("[rules] 更新包被拒绝（{}）：{}", p, e));
+                                    Err(e)
+                                }
+                            },
+                            Err(e) => Err(format!("读取更新包失败：{}", e)),
+                        }
+                    }
+                    None => Err("已取消选择".to_string()),
+                };
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    match res {
+                        Ok(u) => {
+                            *pending.lock().unwrap() = Some(u.clone());
+                            apply_rule_preview_ui(&ui, &u);
+                            ui.set_rules_msg("验签通过，请核对下方变更后确认应用".into());
+                            ui.set_status_text(format!("规则库更新包已通过校验：v{} → v{}，等待确认", u.preview.old_version, u.preview.new_version).into());
+                        }
+                        Err(e) => {
+                            ui.set_rules_has_preview(false);
+                            *pending.lock().unwrap() = None;
+                            ui.set_rules_msg(e.clone().into());
+                            ui.set_status_text(format!("规则库更新未应用：{}", e).into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // 回调：确认应用规则库更新（备份旧规则 → 原子写入新规则）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let pending = pending_rule_update.clone();
+        ui.on_apply_rule_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_rules_msg("有任务在执行，请稍候再应用".into());
+                return;
+            }
+            let taken = pending.lock().unwrap().take();
+            let Some(u) = taken else {
+                ui.set_rules_msg("没有待应用的规则更新".into());
+                return;
+            };
+            let cur = Rules::load(&root);
+            match rule_update::apply_verified(&root, &cur, &u) {
+                Ok(backup) => {
+                    let info = rule_info_text(&u.new_rules);
+                    ui.set_rules_info(info.into());
+                    ui.set_rules_has_preview(false);
+                    ui.set_rules_preview_title("".into());
+                    ui.set_rules_preview_text("".into());
+                    ui.set_settings_scroll_y(-480.0);
+                    let msg = format!("已应用规则库 v{}（旧规则已备份，重启程序后生效）", u.new_rules.rules_version);
+                    ui.set_rules_msg(msg.clone().into());
+                    ui.set_status_text(msg.into());
+                    log_line(
+                        &root,
+                        &format!("[rules] 已应用规则库 v{}（旧 v{}，备份 {}）", u.new_rules.rules_version, u.preview.old_version, backup),
+                    );
+                }
+                Err(e) => {
+                    log_line(&root, &format!("[rules] 应用更新失败：{}", e));
+                    ui.set_rules_msg(format!("应用失败：{}", e).into());
+                    ui.set_status_text(format!("规则库更新失败：{}", e).into());
+                }
+            }
+        });
+    }
+
+    // 回调：放弃规则库更新预览
+    {
+        let ui_weak = ui.as_weak();
+        let pending = pending_rule_update.clone();
+        ui.on_cancel_rule_update(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                *pending.lock().unwrap() = None;
+                ui.set_rules_has_preview(false);
+                ui.set_rules_preview_title("".into());
+                ui.set_rules_preview_text("".into());
+                ui.set_settings_scroll_y(-480.0);
+                ui.set_rules_msg("已放弃本次规则更新".into());
+                ui.set_status_text("已放弃本次规则更新，未改动任何文件".into());
+            }
+        });
+    }
+
+    // 回调：恢复内置规则库
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let pending = pending_rule_update.clone();
+        ui.on_restore_builtin_rules(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_rules_msg("有任务在执行，请稍候再恢复".into());
+                return;
+            }
+            let cur = Rules::load(&root);
+            match rule_update::restore_builtin(&root, &cur) {
+                Ok(ver) => {
+                    *pending.lock().unwrap() = None;
+                    ui.set_rules_has_preview(false);
+                    ui.set_rules_preview_title("".into());
+                    ui.set_rules_preview_text("".into());
+                    ui.set_rules_info(rule_info_text(&Rules::embedded()).into());
+                    ui.set_settings_scroll_y(-480.0);
+                    let msg = format!("已恢复内置规则库 v{}（旧规则已备份，重启程序后生效）", ver);
+                    ui.set_rules_msg(msg.clone().into());
+                    ui.set_status_text(msg.into());
+                    log_line(&root, &format!("[rules] 恢复内置规则库 v{}（原 v{} 已备份）", ver, cur.rules_version));
+                }
+                Err(e) => {
+                    log_line(&root, &format!("[rules] 恢复内置规则库失败：{}", e));
+                    ui.set_rules_msg(format!("恢复失败：{}", e).into());
+                    ui.set_status_text(format!("恢复内置规则库失败：{}", e).into());
+                }
+            }
+        });
+    }
+
     ui.show()?;
 
     // 调试用环境变量（界面验收截图用，不影响正常使用）
+    if let Ok(p) = std::env::var("REA_DEMO_RULE_PKG") {
+        if let Ok(bytes) = std::fs::read(p.trim().trim_matches('"')) {
+            let cur = Rules::load(&root);
+            match rule_update::verify_and_prepare(&cur, &bytes) {
+                Ok(u) => {
+                    *pending_rule_update.lock().unwrap() = Some(u.clone());
+                    apply_rule_preview_ui(&ui, &u);
+                    ui.set_rules_msg("验签通过，请核对下方变更后确认应用".into());
+                }
+                Err(e) => {
+                    ui.set_rules_msg(e.clone().into());
+                    ui.set_status_text(format!("规则库更新未应用：{}", e).into());
+                }
+            }
+        }
+    }
     if let Ok(p) = std::env::var("REA_START_PAGE") {
         if let Ok(n) = p.trim().parse::<i32>() {
             if n == 1 {
@@ -1786,6 +2015,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_page(1);
             } else if n >= 2 {
                 ui.set_page(n);
+                if let Ok(v) = std::env::var("REA_DEMO_SCROLL_Y") {
+                    if let Ok(y) = v.trim().parse::<f32>() {
+                        ui.set_settings_scroll_y(y);
+                    }
+                }
             }
         }
     }
