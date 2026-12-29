@@ -4,6 +4,7 @@
 slint::include_modules!();
 
 mod custom;
+mod diag;
 mod install;
 mod model;
 mod offline;
@@ -207,6 +208,57 @@ fn refresh_cache_ui(ui: &MainWindow, root: &Path, store: &Arc<Mutex<Settings>>) 
     let mb = util::dir_size_mb(&base);
     ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
     ui.set_pref_summary(s.summary(root).into());
+}
+
+/// 把软件诊断结果写入界面（关联当前扫描条目状态）
+fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item]) {
+    let rows: Vec<DiagRow> = res
+        .imports
+        .iter()
+        .map(|imp| {
+            let mut can_open = false;
+            let advice = if imp.tone == 0 {
+                String::new()
+            } else if imp.can_open {
+                if let Some(it) = items.iter().find(|i| i.id == imp.item_id) {
+                    can_open = true;
+                    format!("{} · 对应组件：{}（{}）", imp.suggestion, it.name, it.status.label())
+                } else {
+                    format!("{} · 对应组件：{}（请先重新扫描查看状态）", imp.suggestion, imp.item_id)
+                }
+            } else {
+                imp.suggestion.clone()
+            };
+            DiagRow {
+                dll: imp.dll.clone().into(),
+                status: imp.status.clone().into(),
+                tone: imp.tone,
+                detail: imp.detail.clone().into(),
+                advice: advice.into(),
+                item_id: imp.item_id.clone().into(),
+                can_open,
+            }
+        })
+        .collect();
+    ui.set_diag_file(res.file_name.clone().into());
+    ui.set_diag_meta(
+        format!(
+            "{} · {} · {} · {} · 依赖 {} 个（找到 {}，缺失 {}）",
+            res.arch,
+            res.bits,
+            if res.managed { ".NET 托管程序" } else { "本机原生程序" },
+            res.size_text,
+            res.import_total,
+            res.found_count,
+            res.missing_count
+        )
+        .into(),
+    );
+    ui.set_diag_path(res.path.clone().into());
+    ui.set_diag_summary(res.summary.clone().into());
+    ui.set_diag_advice(res.top_advice.clone().into());
+    ui.set_diag_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_diag_has_result(true);
 }
 
 /// 把安装过程中的进度文案归类为队列阶段标签
@@ -955,6 +1007,19 @@ fn main() -> Result<(), slint::PlatformError> {
                         refresh_custom_ui(&ui, &root_c);
                         ui.set_custom_open(true);
                     }
+                    // 调试用：REA_DEMO_DIAG=<exe 路径> 扫描完成后直接分析该程序并写入诊断页（界面验收用）
+                    if let Ok(v) = std::env::var("REA_DEMO_DIAG") {
+                        let p = v.trim().trim_matches('"');
+                        match diag::analyze(Path::new(p)) {
+                            Ok(r) => {
+                                let items_now = st.lock().unwrap().items.clone();
+                                apply_diag_result(&ui, &r, &items_now);
+                            }
+                            Err(e) => {
+                                ui.set_diag_msg(e.into());
+                            }
+                        }
+                    }
                     if let Ok(v) = std::env::var("REA_DEMO_SELECT") {
                         {
                             let mut s = st.lock().unwrap();
@@ -1366,6 +1431,10 @@ fn main() -> Result<(), slint::PlatformError> {
             } else if p == 4 {
                 let s = settings_store.lock().unwrap().clone();
                 sync_settings_inputs(&ui, &s, &root);
+            } else if p == 5 {
+                if !ui.get_diag_has_result() {
+                    ui.set_diag_msg("".into());
+                }
             }
             ui.set_page(p);
         });
@@ -1520,6 +1589,85 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+
+    // 回调：软件诊断（选择 exe → 只读分析依赖）
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_pick_diag(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_status_text("有任务在执行，请稍候再诊断".into());
+                return;
+            }
+            ui.set_busy(true);
+            ui.set_busy_text("请选择要诊断的程序…".into());
+            ui.set_diag_msg("请选择要诊断的程序…".into());
+            ui.set_status_text("软件诊断：请选择要分析的 exe / dll…".into());
+            let ui_weak = ui_weak.clone();
+            let st = state.clone();
+            std::thread::spawn(move || {
+                let res = match util::pick_exe_file("选择要诊断的程序（通常是打不开的那个 exe）") {
+                    Some(p) => diag::analyze(Path::new(&p)),
+                    None => Err("已取消选择".to_string()),
+                };
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    match res {
+                        Ok(r) => {
+                            let items = st.lock().unwrap().items.clone();
+                            apply_diag_result(&ui, &r, &items);
+                            log_line(&resolve_root(), &format!("[diag] 分析 {}：{}", r.path, r.summary));
+                            ui.set_diag_msg("".into());
+                            ui.set_status_text(format!("软件诊断完成：{}", r.summary).into());
+                        }
+                        Err(e) => {
+                            ui.set_diag_msg(e.clone().into());
+                            ui.set_status_text(format!("软件诊断：{}", e).into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // 回调：清空软件诊断结果
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_diag(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_diag_has_result(false);
+                ui.set_diag_file("".into());
+                ui.set_diag_meta("".into());
+                ui.set_diag_path("".into());
+                ui.set_diag_summary("".into());
+                ui.set_diag_advice("".into());
+                ui.set_diag_msg("".into());
+                ui.set_diag_rows(ModelRc::new(VecModel::from(Vec::<DiagRow>::new())));
+                ui.set_status_text("已清空软件诊断结果".into());
+            }
+        });
+    }
+
+    // 回调：从诊断结果定位到对应组件详情
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_diag_open_item(move |id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let id = id.to_string();
+            let items = state.lock().unwrap().items.clone();
+            if let Some(idx) = items.iter().position(|i| i.id == id) {
+                let name = items[idx].name.clone();
+                fill_detail(&ui, idx, &items, &rules);
+                ui.set_status_text(format!("已打开对应组件详情：{}", name).into());
+            } else {
+                ui.set_status_text("当前扫描结果里没有这个组件条目，请先重新扫描".into());
+            }
         });
     }
 
