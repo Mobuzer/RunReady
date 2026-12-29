@@ -26,7 +26,7 @@ pub fn downloads_dir(root: &Path) -> PathBuf {
     root.join("data").join("downloads")
 }
 
-fn sha256_file(path: &Path) -> std::io::Result<String> {
+pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     let mut f = std::fs::File::open(path)?;
     let mut h = Sha256::new();
     let mut buf = [0u8; 65536];
@@ -89,10 +89,10 @@ fn download(url: &str, dest: &Path, progress: &dyn Fn(String)) -> Result<(), Str
 }
 
 /// 校验 Authenticode 签名：必须是 Valid，且签名主体包含期望的发布者
-fn verify_signature(path: &Path, publisher: &str) -> Result<String, String> {
+pub fn verify_signature(path: &Path, publisher: &str) -> Result<String, String> {
     let p = path.to_string_lossy().replace('\'', "''");
     let script = format!(
-        "$s = Get-AuthenticodeSignature -LiteralPath '{}'; if ($s.Status -ne 'Valid') {{ 'INVALID|' + $s.Status }} else {{ 'VALID|' + $s.SignerCertificate.Subject }}",
+        "$ErrorActionPreference = 'Stop'; try {{ Import-Module (Join-Path $PSHOME 'Modules\\Microsoft.PowerShell.Security') -ErrorAction SilentlyContinue }} catch {{}}; try {{ $s = Get-AuthenticodeSignature -LiteralPath '{}' -ErrorAction Stop; if ($s.Status -ne 'Valid') {{ 'INVALID|' + $s.Status }} else {{ 'VALID|' + $s.SignerCertificate.Subject }} }} catch {{ 'ERROR|' + $_.Exception.Message }}",
         p
     );
     let out = run_ps(&script).map_err(|e| format!("签名校验失败：{}", e))?;
@@ -102,8 +102,12 @@ fn verify_signature(path: &Path, publisher: &str) -> Result<String, String> {
             return Err(format!("签名主体不匹配：期望包含「{}」，实际为 {}，已拒绝执行", publisher, rest));
         }
         Ok(rest.to_string())
+    } else if let Some(rest) = out.strip_prefix("INVALID|") {
+        Err(format!("安装包未通过数字签名校验（{}），已拒绝执行", rest))
+    } else if let Some(rest) = out.strip_prefix("ERROR|") {
+        Err(format!("签名校验出错：{}，已拒绝执行", rest))
     } else {
-        Err(format!("安装包未通过数字签名校验（{}），已拒绝执行", out.trim_start_matches("INVALID|")))
+        Err(format!("签名校验返回异常结果（{}），已拒绝执行", out))
     }
 }
 

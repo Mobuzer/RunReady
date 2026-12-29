@@ -5,6 +5,7 @@ slint::include_modules!();
 
 mod install;
 mod model;
+mod offline;
 mod report;
 mod rules;
 mod scan;
@@ -17,6 +18,24 @@ use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// 日志滚动：只保留最近 30 天的 app-YYYYMMDD.log
+fn prune_logs(root: &Path) {
+    let dir = root.join("logs");
+    let cutoff = Local::now().date_naive() - chrono::Duration::days(30);
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if let Some(rest) = name.strip_prefix("app-").and_then(|s| s.strip_suffix(".log")) {
+                if let Ok(d) = chrono::NaiveDate::parse_from_str(rest, "%Y%m%d") {
+                    if d < cutoff {
+                        let _ = std::fs::remove_file(e.path());
+                    }
+                }
+            }
+        }
+    }
+}
 
 pub fn log_line(root: &Path, msg: &str) {
     use std::io::Write;
@@ -388,6 +407,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let _ = std::fs::create_dir_all(root.join(d));
     }
     let rules = Rules::load(&root);
+    prune_logs(&root);
     log_line(&root, "程序启动");
 
     let ui = MainWindow::new()?;
@@ -461,9 +481,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     if std::env::var("REA_DEMO_EXPORT").is_ok() {
                         let root_x = resolve_root();
                         match report::export(&root_x, &items, &rules_ui) {
-                            Ok((json, _html)) => {
+                            Ok((json, _html, _csv)) => {
                                 log_line(&root_x, &format!("[report] 导出 {}", json.display()));
-                                ui.set_status_text(format!("报告已导出：{}（含同名 HTML）", json.display()).into());
+                                ui.set_status_text(format!("报告已导出：{}（含同名 HTML 与 CSV）", json.display()).into());
                             }
                             Err(e) => {
                                 ui.set_status_text(format!("导出失败：{}", e).into());
@@ -638,10 +658,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 log_line(&root, &format!("[install] {} 复验={} 结果={}", item_id, verified, msg));
 
                 let detail = format!(
-                    "退出码 {:?} · 来源 {} · SHA-256 {} · {}",
+                    "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}",
                     outcome.exit_code,
                     if outcome.source.is_empty() { "—" } else { &outcome.source },
                     if outcome.sha256.is_empty() { "—" } else { &outcome.sha256 },
+                    if outcome.file.is_empty() { "—" } else { &outcome.file },
                     outcome.message
                 );
                 append_history(
@@ -741,9 +762,9 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             match report::export(&root, &items, &rules) {
-                Ok((json, html)) => {
-                    log_line(&root, &format!("[report] 导出 {} 和 {}", json.display(), html.display()));
-                    ui.set_status_text(format!("报告已导出：{}（含同名 HTML）", json.display()).into());
+                Ok((json, html, csv)) => {
+                    log_line(&root, &format!("[report] 导出 {} 和 {} 和 {}", json.display(), html.display(), csv.display()));
+                    ui.set_status_text(format!("报告已导出：{}（含同名 HTML 与 CSV）", json.display()).into());
                 }
                 Err(e) => ui.set_status_text(format!("导出失败：{}", e).into()),
             }
@@ -794,6 +815,81 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 回调：导出离线包 / 导入离线包（先弹文件夹选择，再在后台线程做校验与拷贝）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let rules = rules.clone();
+        ui.on_export_offline(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                ui.set_status_text("有任务在执行，请稍候".into());
+                return;
+            }
+            ui.set_busy(true);
+            ui.set_busy_text("请选择导出离线包的文件夹…".into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let rules = rules.clone();
+            std::thread::spawn(move || {
+                let res = match util::pick_folder("选择导出离线包的文件夹（会生成 manifest.json 和各组件子目录）") {
+                    Some(dir) => offline::export_offline(&root, &rules, Path::new(&dir)),
+                    None => Err("已取消导出离线包".to_string()),
+                };
+                let (msg, ok) = match res {
+                    Ok(m) => (m, true),
+                    Err(e) => (e, false),
+                };
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    ui.set_status_text(msg.clone().into());
+                    if !ok {
+                        log_line(&resolve_root(), &format!("[offline] 导出未完成：{}", msg));
+                    }
+                });
+            });
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let rules = rules.clone();
+        ui.on_import_offline(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                ui.set_status_text("有任务在执行，请稍候".into());
+                return;
+            }
+            ui.set_busy(true);
+            ui.set_busy_text("请选择离线包所在文件夹…".into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let rules = rules.clone();
+            std::thread::spawn(move || {
+                let res = match util::pick_folder("选择离线包所在文件夹（里面应有 manifest.json）") {
+                    Some(dir) => offline::import_offline(&root, &rules, Path::new(&dir)),
+                    None => Err("已取消导入离线包".to_string()),
+                };
+                let (msg, ok) = match res {
+                    Ok(m) => (m, true),
+                    Err(e) => (e, false),
+                };
+                let root3 = root.clone();
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    ui.set_status_text(msg.clone().into());
+                    if ok {
+                        ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root3))));
+                        let mb = util::dir_size_mb(&install::downloads_dir(&root3));
+                        ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+                    }
+                });
+            });
+        });
+    }
+
     ui.show()?;
 
     // 调试用环境变量（界面验收截图用，不影响正常使用）
@@ -810,6 +906,25 @@ fn main() -> Result<(), slint::PlatformError> {
             } else if n >= 2 {
                 ui.set_page(n);
             }
+        }
+    }
+
+    // 调试用：REA_DEMO_OFFLINE_EXPORT=<目录> 启动时直接导出离线包；REA_DEMO_OFFLINE_IMPORT=<目录> 直接导入离线包
+    if let Ok(dir) = std::env::var("REA_DEMO_OFFLINE_EXPORT") {
+        match offline::export_offline(&resolve_root(), &rules, Path::new(dir.trim())) {
+            Ok(m) => ui.set_status_text(m.into()),
+            Err(e) => ui.set_status_text(format!("导出失败：{}", e).into()),
+        }
+    }
+    if let Ok(dir) = std::env::var("REA_DEMO_OFFLINE_IMPORT") {
+        match offline::import_offline(&resolve_root(), &rules, Path::new(dir.trim())) {
+            Ok(m) => {
+                ui.set_status_text(m.into());
+                ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&resolve_root()))));
+                let mb = util::dir_size_mb(&install::downloads_dir(&resolve_root()));
+                ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+            }
+            Err(e) => ui.set_status_text(format!("导入失败：{}", e).into()),
         }
     }
 

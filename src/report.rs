@@ -9,7 +9,15 @@ fn esc(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, PathBuf), String> {
+fn csv_cell(s: &str) -> String {
+    if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
+        format!("\"{}\"", s.replace('"', "\"\""))
+    } else {
+        s.to_string()
+    }
+}
+
+pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, PathBuf, PathBuf), String> {
     let dir = root.join("data").join("reports");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建报告目录失败：{}", e))?;
     let now = Local::now();
@@ -115,5 +123,33 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
     let _ = write!(h, "<div class=\"foot\">由「运行环境集成助手」导出 · 本报告仅包含只读检测结果 · 默认无遥测、不上传</div></body></html>");
     let html_path = dir.join(format!("report-{}.html", ts));
     std::fs::write(&html_path, h).map_err(|e| format!("写 HTML 报告失败：{}", e))?;
-    Ok((json_path, html_path))
+
+    // ── CSV（带 BOM，方便 Excel 直接打开中文不乱码）──
+    let mut c = String::from("\u{feff}分类编号,分类,条目ID,条目,状态,架构,版本,处置级别,检测依据,安装位置,建议操作\r\n");
+    for cat in CATS.iter() {
+        for i in items.iter().filter(|i| i.category == cat.id) {
+            let row = [
+                cat.code.to_string(),
+                cat.name.to_string(),
+                i.id.clone(),
+                i.name.clone(),
+                i.status.label().to_string(),
+                i.arch.clone(),
+                if i.version.is_empty() { "—".to_string() } else { i.version.clone() },
+                i.level.label().to_string(),
+                i.basis.clone(),
+                if i.path.is_empty() { "—".to_string() } else { i.path.clone() },
+                i.action.clone(),
+            ]
+            .iter()
+            .map(|s| csv_cell(s))
+            .collect::<Vec<_>>()
+            .join(",");
+            c.push_str(&row);
+            c.push_str("\r\n");
+        }
+    }
+    let csv_path = dir.join(format!("report-{}.csv", ts));
+    std::fs::write(&csv_path, c).map_err(|e| format!("写 CSV 报告失败：{}", e))?;
+    Ok((json_path, html_path, csv_path))
 }

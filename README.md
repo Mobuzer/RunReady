@@ -13,7 +13,9 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 - **三级处置**：A 级可确认后由程序下载并安装；B 级只给官方入口/引导；C 级只读。大类 6（驱动/硬件）全部只读，**永不自动装驱动**。
 - **首页**：分类卡片 + 汇总条；**分类详情页**：状态筛选（全部/缺失/可更新/已安装/未知）与条目列表；**条目详情弹窗**：依据、来源、大小、是否重启、卸载方式、官方页面等；**安装确认弹窗**：安装前把来源/校验/风险/是否需要管理员权限/是否重启和完整流程摆清楚。
 - **A 级安装流程**（代码已实现，见 `src/install.rs`）：白名单 https 域名 → 下载到 `data\downloads\<id>\` → SHA-256（规则库有则必比）→ Authenticode 签名校验 → UAC 提权执行，执行前尝试创建系统还原点并写 `data\last_restore.txt` → 安装后**全量重扫复验**，退出码为 0 但复验仍缺失仍判失败 → 写历史与日志。
-- **最近操作记录 / 离线缓存 / 设置与信息** 三页；**导出报告**（同时生成同名 `.json` 与 `.html` 到 `data\reports\`）。
+- **最近操作记录 / 离线缓存 / 设置与信息** 三页；**导出报告**（同时生成同名 `.json` / `.html` / `.csv` 到 `data\reports\`）。
+- **离线包**：离线缓存页可「导出离线包」（把已缓存的官方安装包复制到选定文件夹，并生成 `manifest.json` 哈希清单）和「导入离线包」（逐项校验条目、官方地址、文件名、大小、SHA-256 与数字签名，通过才写入缓存；被篡改或缺文件的一律拒绝并写日志）。
+- **日志滚动**：`logs\app-YYYYMMDD.log` 启动时自动清理 30 天前的旧日志。
 - **绿色便携**：所有数据都在程序目录 `data\`、`logs\` 下。
 
 尚未做 / 待补：
@@ -27,7 +29,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 ```
 运行环境集成助手\
 ├─ Cargo.toml / Cargo.lock / build.rs
-├─ src\             Rust 源码（main / model / util / rules / scan / install / report）
+├─ src\             Rust 源码（main / model / util / rules / scan / install / offline / report）
 ├─ ui\main.slint    Slint 界面（单文件，黑白极简）
 ├─ rules\components.json   组件与处置规则库（schema 1，rules_version 1.0.0）
 ├─ assets\icon.ico  程序图标（黑白极简、透明底：拼合模块 + 对勾）
@@ -61,7 +63,7 @@ pwsh tools\make-icon.ps1
 | --- | --- |
 | `data\scan_cache.json` | 上一次扫描快照（启动先展示缓存，再后台刷新） |
 | `data\history.json` | 本机做过的安装/校验结果 |
-| `data\reports\report-*.json\|html` | 导出的检测报告 |
+| `data\reports\report-*.json\|html\|csv` | 导出的检测报告（三种格式同名） |
 | `data\downloads\{id}\` | 已下载的官方安装包缓存（离线可用；每次安装前重新校验） |
 | `data\last_restore.txt` | 最近一次安装前尝试创建系统还原点的结果 |
 | `logs\app-YYYYMMDD.log` | 运行日志 |
@@ -79,7 +81,8 @@ pwsh tools\make-icon.ps1
 - `REA_START_PAGE=0..4` 启动直接到指定页；
 - `REA_START_CAT=1..7` 启动直接进指定分类；
 - `REA_DEMO_DETAIL=<索引>` 启动直接打开某条目详情（加 `REA_DEMO_CONFIRM=1` 弹安装确认框）；
-- `REA_DEMO_EXPORT=1` 扫描完成后自动导出一次报告。
+- `REA_DEMO_EXPORT=1` 扫描完成后自动导出一次报告；
+- `REA_DEMO_OFFLINE_EXPORT=<目录>` / `REA_DEMO_OFFLINE_IMPORT=<目录>` 启动时直接导出 / 导入离线包（不弹选择框）。
 
 ## 安全边界
 

@@ -169,8 +169,17 @@ pub fn run_ps(script: &str) -> Result<String, String> {
         "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; $OutputEncoding = [System.Text.Encoding]::UTF8; {}",
         script
     );
+    // 从其他 PowerShell（如 pwsh 7）或受限环境启动时，继承来的 PSModulePath 会让 Windows PowerShell 5.1
+    // 无法自动加载自带模块（Get-AuthenticodeSignature / Get-PnpDevice 等）。这里显式指定 5.1 的模块路径。
+    let sysroot = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+    let pf = std::env::var("ProgramFiles").unwrap_or_else(|_| r"C:\Program Files".to_string());
+    let module_path = format!(
+        r"{}\WindowsPowerShell\Modules;{}\System32\WindowsPowerShell\v1.0\Modules",
+        pf, sysroot
+    );
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &wrapped])
+        .env("PSModulePath", module_path)
         .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("无法启动 PowerShell：{}", e))?;
@@ -194,6 +203,22 @@ pub fn open_path(target: &str) {
 /// 打开资源管理器并定位到目录
 pub fn open_dir(dir: &Path) {
     let _ = Command::new("explorer.exe").arg(dir).spawn();
+}
+
+/// 弹出系统「选择文件夹」对话框，返回用户选中的路径；取消返回 None
+pub fn pick_folder(title: &str) -> Option<String> {
+    let t = title.replace('\'', "''");
+    let script = format!(
+        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = '{}'; $d.ShowNewFolderButton = $true; if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output ('PICKED|' + $d.SelectedPath) }}",
+        t
+    );
+    let out = Command::new("powershell.exe")
+        .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    let s = decode_console(&out.stdout);
+    s.lines().find_map(|l| l.trim().strip_prefix("PICKED|").map(|x| x.trim().to_string())).filter(|x| !x.is_empty())
 }
 
 /// 复制文本到剪贴板（通过 clip 命令的标准输入）
@@ -241,16 +266,14 @@ pub fn os_info() -> String {
     s
 }
 
-pub fn is_admin() -> bool {
-    run_ps("([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)").map(|s| s.trim() == "True").unwrap_or(false)
-}
-
 /// 卸载项索引
 #[derive(Clone, Debug, Default)]
 pub struct UninstallEntry {
     pub name: String,
     pub version: String,
+    #[allow(dead_code)]
     pub publisher: String,
+    #[allow(dead_code)]
     pub location: String,
 }
 

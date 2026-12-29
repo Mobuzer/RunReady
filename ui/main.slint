@@ -406,6 +406,8 @@ export component MainWindow inherits Window {
     callback open-cache-dir();
     callback clear-cache();
     callback open-log-dir();
+    callback export-offline();
+    callback import-offline();
 
     VerticalLayout {
         // 顶部栏
@@ -666,7 +668,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: "离线缓存"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "已下载的官方安装包缓存在 data\\downloads，可复制到离线机器使用；每次安装前都会重新校验"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: "已下载的官方安装包缓存在 data\\downloads；可导出离线包（含 manifest.json 哈希清单）拷到离线机器，再导入校验"; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 MButton { label: "打开缓存目录"; btn-w: 116px; btn-h: 32px; small: true; clicked => { root.open-cache-dir(); } }
@@ -675,6 +677,8 @@ export component MainWindow inherits Window {
                 spacing: 10px;
                 Text { text: root.cache-size-text; font-size: 13px; color: #444444; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
+                MButton { label: "导出离线包"; btn-w: 104px; btn-h: 30px; small: true; clicked => { root.export-offline(); } }
+                MButton { label: "导入离线包"; btn-w: 104px; btn-h: 30px; small: true; clicked => { root.import-offline(); } }
                 MButton { label: "清理缓存"; btn-w: 92px; btn-h: 30px; small: true; clicked => { root.clear-cache(); } }
             }
             if root.cache-rows.length == 0 : Rectangle {
