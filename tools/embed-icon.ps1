@@ -1,4 +1,4 @@
-# 把 assets\icon.ico 写进已编译 exe 的 Win32 资源（替换/写入 RT_ICON + RT_GROUP_ICON）
+﻿# 把 assets\icon.ico 写进已编译 exe 的 Win32 资源（替换/写入 RT_ICON + RT_GROUP_ICON）
 # 用法：pwsh tools\embed-icon.ps1 -Exe target\release\runtime-env-assistant.exe
 param(
     [Parameter(Mandatory = $true)][string]$Exe,

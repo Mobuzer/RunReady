@@ -72,6 +72,12 @@ struct ScanState {
     items: Vec<Item>,
     filter: i32,
     current_cat: i32,
+    /// 已勾选的组件 id（只允许 A 级且缺失/可更新的可安装项）
+    selected: std::collections::HashSet<String>,
+    /// 确认弹窗是否处于「批量安装」模式
+    confirm_batch: bool,
+    /// 批量安装队列：用户请求取消剩余项
+    cancel: bool,
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -257,7 +263,12 @@ fn text_w(s: &str, font: f32) -> i32 {
     w.ceil() as i32
 }
 
-fn build_rows(items: &[Item], cat: i32, filter: i32) -> Vec<ItemRow> {
+/// 是否可以勾选加入安装队列：A 级 + 缺失/可更新 + 规则库有可用的自动安装方案
+fn is_selectable(item: &Item, rules: &Rules) -> bool {
+    item.level == Level::A && matches!(item.status, Status::Missing | Status::Outdated) && rules.can_auto_install(&item.id)
+}
+
+fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &std::collections::HashSet<String>) -> Vec<ItemRow> {
     items
         .iter()
         .enumerate()
@@ -284,19 +295,35 @@ fn build_rows(items: &[Item], cat: i32, filter: i32) -> Vec<ItemRow> {
             level_w: text_w(i.level.label(), 11.0) + 16,
             level_tone: i.level.tone(),
             action: i.action.clone().into(),
+            checkable: is_selectable(i, rules),
+            checked: selected.contains(&i.id),
         })
         .collect()
 }
 
-fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>) {
+/// 清理失效勾选并刷新底部批量操作条的文案
+fn sync_sel_ui(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
+    let n = {
+        let mut s = state.lock().unwrap();
+        let items = s.items.clone();
+        s.selected.retain(|id| items.iter().any(|i| &i.id == id && is_selectable(i, rules)));
+        s.selected.len()
+    };
+    ui.set_sel_count(n as i32);
+    ui.set_sel_text(if n == 0 { String::new() } else { format!("已选 {} 项可安装组件（仅 A 级且缺失/可更新的条目可勾选）", n) }.into());
+    ui.set_sel_btn_label(if n == 0 { "安装所选".to_string() } else { format!("安装所选（{}）", n) }.into());
+}
+
+fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
     let (rows, count) = {
         let s = state.lock().unwrap();
-        let rows = build_rows(&s.items, s.current_cat, s.filter);
+        let rows = build_rows(&s.items, rules, s.current_cat, s.filter, &s.selected);
         let count = rows.len();
         (rows, count)
     };
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_cat_count_text(format!("当前显示 {} 项", count).into());
+    sync_sel_ui(ui, state, rules);
 }
 
 fn detail_url(item: &Item, rules: &Rules) -> String {
@@ -365,7 +392,7 @@ fn copy_text_for_item(item: &Item) -> String {
     )
 }
 
-fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
+fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules, state: &Arc<Mutex<ScanState>>) {
     let Some(item) = items.get(idx) else { return };
     let Some(r) = rules.get(&item.id) else { return };
     if item.level != Level::A || !rules.can_auto_install(&item.id) {
@@ -393,12 +420,239 @@ fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
         FieldRow { label: "管理员权限".into(), value: admin.into() },
         FieldRow { label: "是否需要重启".into(), value: reboot.into() },
     ];
+    state.lock().unwrap().confirm_batch = false;
+    ui.set_confirm_batch(false);
     ui.set_confirm_idx(idx as i32);
     ui.set_confirm_title(format!("确认安装：{}", item.name).into());
+    ui.set_confirm_btn_label("确认下载并安装".into());
     ui.set_confirm_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_confirm_note("流程：只从官方白名单域名下载 → 校验 SHA-256（规则库提供时）与 Authenticode 数字签名 → 尝试创建系统还原点 → 运行官方安装器 → 安装后重新检测复验。取消不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。".into());
     ui.set_confirm_open(true);
     ui.set_detail_open(false);
+}
+
+/// 批量安装预检弹窗：列出所有已勾选的组件、来源、大小、权限与重启情况
+fn open_batch_confirm(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
+    let items: Vec<Item> = {
+        let s = state.lock().unwrap();
+        s.items.iter().filter(|i| s.selected.contains(&i.id) && is_selectable(i, rules)).cloned().collect()
+    };
+    if items.is_empty() {
+        ui.set_status_text("还没有勾选可安装的组件：请在列表左侧勾选 A 级缺失/可更新条目".into());
+        return;
+    }
+    let mut rows: Vec<FieldRow> = Vec::new();
+    let mut total_mb = 0.0f64;
+    let mut admin_cnt = 0usize;
+    let mut reboot_names: Vec<String> = Vec::new();
+    for it in &items {
+        let Some(r) = rules.get(&it.id) else { continue };
+        let kind = match r.kind.as_str() {
+            "exe" => "静默安装",
+            "msi" => "MSI 静默",
+            "dism" => "DISM",
+            "winget" => "winget",
+            _ => "引导",
+        };
+        let src = if !r.url.is_empty() {
+            util::url_host(&r.url).unwrap_or_default()
+        } else if !r.winget_id.is_empty() {
+            r.winget_id.clone()
+        } else {
+            r.source_note.clone()
+        };
+        let status = if it.status == Status::Outdated { "可更新" } else { "缺失" };
+        let size = if r.size_mb > 0.0 { format!("约 {:.0} MB", r.size_mb) } else { "大小未知".to_string() };
+        rows.push(FieldRow {
+            label: it.name.clone().into(),
+            value: format!("{} · {} · {} · {}", status, kind, size, src).into(),
+        });
+        total_mb += r.size_mb;
+        if r.needs_admin || r.kind == "dism" || r.kind == "winget" {
+            admin_cnt += 1;
+        }
+        if r.reboot {
+            reboot_names.push(it.name.clone());
+        }
+    }
+    rows.push(FieldRow { label: "合计大小".into(), value: format!("约 {:.0} MB（以官方服务器实际大小为准）", total_mb).into() });
+    rows.push(FieldRow {
+        label: "管理员权限".into(),
+        value: if admin_cnt == 0 { "都不需要（当前用户级）".to_string() } else { format!("其中 {} 项会在安装时各自弹出一次 UAC，只提权安装动作", admin_cnt) }.into(),
+    });
+    rows.push(FieldRow {
+        label: "是否需要重启".into(),
+        value: if reboot_names.is_empty() { "一般都不需要".to_string() } else { format!("{} 通常需要重启后生效（不会自动重启）", reboot_names.join("、")) }.into(),
+    });
+    rows.push(FieldRow { label: "风险等级".into(), value: "均为 A 级低风险：官方来源 + 签名/哈希校验 + 装后复验".into() });
+
+    state.lock().unwrap().confirm_batch = true;
+    ui.set_confirm_batch(true);
+    ui.set_confirm_idx(-1);
+    ui.set_confirm_title(format!("确认批量安装：{} 个组件", items.len()).into());
+    ui.set_confirm_btn_label(format!("确认并依次安装（{}）", items.len()).into());
+    ui.set_confirm_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_confirm_note("流程：确认后按列表顺序逐个处理——每个都从官方白名单域名（或官方 winget 源）下载 → 校验 SHA-256 与数字签名 → 尝试创建系统还原点 → 运行官方安装器 → 装完立刻复验；同一时间只跑一个安装器，可点「取消剩余」跳过尚未开始的项。取消本弹窗不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。".into());
+    ui.set_confirm_open(true);
+    ui.set_detail_open(false);
+}
+
+/// 安装队列执行器：单条安装和批量安装共用（同一时间只允许一个安装器运行）
+fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanState>>, rules: Rules, root: PathBuf, ids: Vec<String>, batch: bool) {
+    let Some(ui) = ui_weak.upgrade() else { return };
+    if ui.get_busy() {
+        ui.set_status_text("已有安装任务在执行，请等待完成".into());
+        return;
+    }
+    if ids.is_empty() {
+        ui.set_status_text("没有可安装的组件".into());
+        return;
+    }
+    let items_snapshot = state.lock().unwrap().items.clone();
+    let names: Vec<String> = ids
+        .iter()
+        .map(|id| {
+            items_snapshot
+                .iter()
+                .find(|i| &i.id == id)
+                .map(|i| i.name.clone())
+                .or_else(|| rules.get(id).map(|r| r.name.clone()))
+                .unwrap_or_else(|| id.clone())
+        })
+        .collect();
+    state.lock().unwrap().cancel = false;
+    ui.set_busy(true);
+    ui.set_queue_running(batch);
+    ui.set_busy_text(if batch { format!("准备批量安装 {} 个组件…", ids.len()) } else { "准备安装…".to_string() }.into());
+    ui.set_status_text(format!("正在准备安装：{}", names[0]).into());
+
+    std::thread::spawn(move || {
+        let total = ids.len();
+        let mut done = 0usize;
+        let mut ok_n = 0usize;
+        let mut fail_n = 0usize;
+        let mut skipped = 0usize;
+        let mut last_msg = String::new();
+        let mut last_now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let mut new_items: Vec<Item> = items_snapshot.clone();
+
+        for (i, id) in ids.iter().enumerate() {
+            if state.lock().unwrap().cancel {
+                skipped = total - i;
+                log_line(&root, &format!("[queue] 用户取消剩余 {} 项，从 {} 开始跳过", skipped, id));
+                break;
+            }
+            let name = names[i].clone();
+            let ui_prog = ui_weak.clone();
+            let prefix = if batch { format!("（{}/{}）{}：", i + 1, total, name) } else { String::new() };
+            let progress = move |msg: String| {
+                let m = format!("{}{}", prefix, msg);
+                let _ = ui_prog.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy_text(m.clone().into());
+                    ui.set_status_text(m.into());
+                });
+            };
+            let outcome = install::run_install(&root, &rules, id, &progress);
+
+            // 安装后重新检测复验
+            let _ = ui_weak.upgrade_in_event_loop(|ui| {
+                ui.set_busy_text("正在重新检测复验…".into());
+            });
+            let scanned = scan::scan_all();
+            let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+            save_scan_cache(&root, &now, &scanned);
+            let after = scanned.iter().find(|i| i.id == *id).map(|i| i.status);
+            let verified = after == Some(Status::Installed);
+            let (ok_flag, msg) = if !outcome.ok {
+                (false, outcome.message.clone())
+            } else if verified {
+                (true, format!("安装完成，复验通过：{} 已检测到。{}", name, outcome.message))
+            } else if outcome.reboot {
+                (true, format!("安装程序已结束，复验需要重启后确认。{}", outcome.message))
+            } else {
+                (false, format!("安装程序已结束，但复验仍未检测到该组件（可能未生效或需要重启）。{}", outcome.message))
+            };
+            log_line(&root, &format!("[install] {} 复验={} 结果={}", id, verified, msg));
+            let detail = format!(
+                "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}",
+                outcome.exit_code,
+                if outcome.source.is_empty() { "—" } else { &outcome.source },
+                if outcome.sha256.is_empty() { "—" } else { &outcome.sha256 },
+                if outcome.file.is_empty() { "—" } else { &outcome.file },
+                outcome.message
+            );
+            append_history(
+                &root,
+                HistoryEntry {
+                    time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
+                    title: name.clone(),
+                    result: if ok_flag { "成功".into() } else { "失败".into() },
+                    ok: ok_flag,
+                    detail,
+                },
+            );
+            if ok_flag {
+                ok_n += 1;
+            } else {
+                fail_n += 1;
+            }
+            done += 1;
+            last_msg = msg.clone();
+            last_now = now.clone();
+            new_items = scanned;
+            {
+                let mut s = state.lock().unwrap();
+                s.items = new_items.clone();
+                // 成功项自动取消勾选；失败项保留勾选方便重试
+                if ok_flag {
+                    s.selected.remove(id);
+                }
+            }
+            // 实时刷新列表与勾选状态
+            let st_mid = state.clone();
+            let ru_mid = rules.clone();
+            let name_mid = name.clone();
+            let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                refresh_rows(&ui, &st_mid, &ru_mid);
+                ui.set_busy_text(format!("{} 已完成（成功 {} / 失败 {}）", name_mid, ok_n, fail_n).into());
+                ui.set_status_text(msg.clone().into());
+            });
+        }
+
+        let final_msg = if batch {
+            if skipped > 0 {
+                format!("批量安装已取消：完成 {} 项（成功 {}，失败 {}），跳过 {} 项", done, ok_n, fail_n, skipped)
+            } else {
+                format!("批量安装完成：共 {} 项，成功 {}，失败 {}（详情见最近操作记录）", done, ok_n, fail_n)
+            }
+        } else {
+            last_msg.clone()
+        };
+        log_line(&root, &format!("[queue] 结束：完成 {} 成功 {} 失败 {} 跳过 {} 结果={}", done, ok_n, fail_n, skipped, final_msg));
+        let root2 = root.clone();
+        let st_fin = state.clone();
+        let ru_fin = rules.clone();
+        let now_fin = last_now.clone();
+        let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+            {
+                let mut s = st_fin.lock().unwrap();
+                s.items = new_items.clone();
+                s.cancel = false;
+            }
+            ui.set_busy(false);
+            ui.set_queue_running(false);
+            ui.set_busy_text("".into());
+            ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&new_items))));
+            ui.set_summary_line(summary_line(&new_items).into());
+            ui.set_last_scan_text(format!("上次扫描：{}", now_fin).into());
+            ui.set_status_text(final_msg.clone().into());
+            refresh_rows(&ui, &st_fin, &ru_fin);
+            ui.set_history_rows(ModelRc::new(VecModel::from(history_rows(&root2))));
+            ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root2))));
+            let mb = util::dir_size_mb(&install::downloads_dir(&root2));
+            ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+        });
+    });
 }
 
 fn main() -> Result<(), slint::PlatformError> {
@@ -476,8 +730,23 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_scanning(false);
                     ui.set_scan_btn_text("重新扫描".into());
                     ui.set_status_text(format!("扫描完成，用时 {:.1} 秒（只读，未修改系统）", secs).into());
-                    refresh_rows(&ui, &st);
-                    // 调试用：REA_DEMO_EXPORT=1 扫描完成后自动导出一次报告（报告导出验收用）
+                    refresh_rows(&ui, &st, &rules_ui);
+                    // 调试用：REA_DEMO_SELECT=id1,id2 扫描完成后自动勾选这些条目（批量安装界面验收用）
+                    if let Ok(v) = std::env::var("REA_DEMO_SELECT") {
+                        {
+                            let mut s = st.lock().unwrap();
+                            let ids: Vec<String> = v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                            for it in s.items.clone() {
+                                if ids.contains(&it.id) && is_selectable(&it, &rules_ui) {
+                                    s.selected.insert(it.id);
+                                }
+                            }
+                        }
+                        refresh_rows(&ui, &st, &rules_ui);
+                        if std::env::var("REA_DEMO_BATCH").is_ok() {
+                            open_batch_confirm(&ui, &st, &rules_ui);
+                        }
+                    }
                     if std::env::var("REA_DEMO_EXPORT").is_ok() {
                         let root_x = resolve_root();
                         match report::export(&root_x, &items, &rules_ui) {
@@ -494,7 +763,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if let Ok(v) = std::env::var("REA_DEMO_DETAIL") {
                         if let Ok(i) = v.trim().parse::<usize>() {
                             if std::env::var("REA_DEMO_CONFIRM").is_ok() {
-                                open_confirm(&ui, i, &items, &rules_ui);
+                                open_confirm(&ui, i, &items, &rules_ui, &st);
                             } else {
                                 fill_detail(&ui, i, &items, &rules_ui);
                             }
@@ -516,6 +785,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
+        let rules = rules.clone();
         ui.on_open_cat(move |id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             {
@@ -529,7 +799,7 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_cat_title(c.name.into());
             ui.set_cat_desc(c.desc.into());
             ui.set_page(1);
-            refresh_rows(&ui, &state);
+            refresh_rows(&ui, &state, &rules);
         });
     }
 
@@ -547,11 +817,12 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
+        let rules = rules.clone();
         ui.on_set_filter(move |f| {
             let Some(ui) = ui_weak.upgrade() else { return };
             state.lock().unwrap().filter = f;
             ui.set_filter(f);
-            refresh_rows(&ui, &state);
+            refresh_rows(&ui, &state, &rules);
         });
     }
 
@@ -585,7 +856,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_detail_install(move |idx| {
             let Some(ui) = ui_weak.upgrade() else { return };
             let items = state.lock().unwrap().items.clone();
-            open_confirm(&ui, idx.max(0) as usize, &items, &rules);
+            open_confirm(&ui, idx.max(0) as usize, &items, &rules, &state);
         });
     }
 
@@ -600,7 +871,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // 回调：确认安装 → 后台线程执行
+    // 回调：确认安装 → 后台线程执行（单条或批量队列）
     {
         let ui_weak = ui.as_weak();
         let state = state.clone();
@@ -613,88 +884,83 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text("已有安装任务在执行，请等待完成".into());
                 return;
             }
-            let items = state.lock().unwrap().items.clone();
-            let Some(item) = items.get(idx.max(0) as usize).cloned() else { return };
-            let item_id = item.id.clone();
-            let item_name = item.name.clone();
-
-            ui.set_busy(true);
-            ui.set_busy_text("准备安装…".into());
-            ui.set_status_text(format!("正在准备安装：{}", item_name).into());
-
-            let ui_weak = ui_weak.clone();
-            let state = state.clone();
-            let rules = rules.clone();
-            let root = root.clone();
-            std::thread::spawn(move || {
-                let ui_prog = ui_weak.clone();
-                let progress = move |msg: String| {
-                    let m = msg.clone();
-                    let _ = ui_prog.upgrade_in_event_loop(move |ui| {
-                        ui.set_busy_text(m.into());
-                    });
-                };
-                let outcome = install::run_install(&root, &rules, &item_id, &progress);
-
-                // 安装后重新检测（复验）
-                let _ = ui_weak.upgrade_in_event_loop(|ui| {
-                    ui.set_busy_text("正在重新检测复验…".into());
-                });
-                let new_items = scan::scan_all();
-                let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
-                save_scan_cache(&root, &now, &new_items);
-                let after = new_items.iter().find(|i| i.id == item_id).map(|i| i.status);
-                let verified = after == Some(Status::Installed);
-
-                let (ok_flag, msg) = if !outcome.ok {
-                    (false, outcome.message.clone())
-                } else if verified {
-                    (true, format!("安装完成，复验通过：{} 已检测到。{}", item_name, outcome.message))
-                } else if outcome.reboot {
-                    (true, format!("安装程序已结束，复验需要重启后确认。{}", outcome.message))
+            let (batch, ids) = {
+                let s = state.lock().unwrap();
+                if s.confirm_batch {
+                    let ids: Vec<String> = s.items.iter().filter(|i| s.selected.contains(&i.id) && is_selectable(i, &rules)).map(|i| i.id.clone()).collect();
+                    (true, ids)
                 } else {
-                    (false, format!("安装程序已结束，但复验仍未检测到该组件（可能未生效或需要重启）。{}", outcome.message))
-                };
-                log_line(&root, &format!("[install] {} 复验={} 结果={}", item_id, verified, msg));
+                    let id = s.items.get(idx.max(0) as usize).map(|i| i.id.clone());
+                    (false, id.into_iter().collect::<Vec<_>>())
+                }
+            };
+            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, batch);
+        });
+    }
 
-                let detail = format!(
-                    "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}",
-                    outcome.exit_code,
-                    if outcome.source.is_empty() { "—" } else { &outcome.source },
-                    if outcome.sha256.is_empty() { "—" } else { &outcome.sha256 },
-                    if outcome.file.is_empty() { "—" } else { &outcome.file },
-                    outcome.message
-                );
-                append_history(
-                    &root,
-                    HistoryEntry {
-                        time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                        title: item_name.clone(),
-                        result: if ok_flag { "成功".into() } else { "失败".into() },
-                        ok: ok_flag,
-                        detail,
-                    },
-                );
-
-                let root2 = root.clone();
-                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-                    {
-                        let mut s = state.lock().unwrap();
-                        s.items = new_items.clone();
+    // 回调：勾选/取消勾选条目（加入或移出安装队列）
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_toggle_select(move |idx| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            {
+                let mut s = state.lock().unwrap();
+                let items = s.items.clone();
+                if let Some(it) = items.get(idx.max(0) as usize) {
+                    if is_selectable(it, &rules) {
+                        if s.selected.contains(&it.id) {
+                            s.selected.remove(&it.id);
+                        } else {
+                            s.selected.insert(it.id.clone());
+                        }
                     }
-                    ui.set_busy(false);
-                    ui.set_busy_text("".into());
-                    ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&new_items))));
-                    ui.set_summary_line(summary_line(&new_items).into());
-                    ui.set_last_scan_text(format!("上次扫描：{}", now).into());
-                    ui.set_status_text(msg.clone().into());
-                    refresh_rows(&ui, &state);
-                    ui.set_history_rows(ModelRc::new(VecModel::from(history_rows(&root2))));
-                    ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root2))));
-                    let mb = util::dir_size_mb(&install::downloads_dir(&root2));
-                    ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
-                });
-            });
+                }
+            }
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：清空选择
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_clear_selection(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            state.lock().unwrap().selected.clear();
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：打开批量安装预检弹窗
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_open_batch_confirm(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            open_batch_confirm(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：取消批量安装的剩余项
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        ui.on_cancel_queue(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                state.lock().unwrap().cancel = true;
+                ui.set_status_text("已请求取消：当前这一项结束后，不再安装剩余项".into());
+            }
         });
     }
 

@@ -31,6 +31,8 @@ export struct ItemRow {
     level-w: int,
     level-tone: int,
     action: string,
+    checkable: bool,
+    checked: bool,
 }
 
 export struct FieldRow {
@@ -252,11 +254,12 @@ component CatCardView inherits Rectangle {
 component ItemCardView inherits Rectangle {
     in property <ItemRow> item;
     callback activated(int);
+    callback toggled(int);
     height: 78px;
     border-radius: 10px;
     background: ta.has-hover ? #fafafa : #ffffff;
     border-width: 1px;
-    border-color: ta.has-hover ? #b5b5b5 : #e6e6e6;
+    border-color: root.item.checked ? #111111 : (ta.has-hover ? #b5b5b5 : #e6e6e6);
     animate border-color { duration: 120ms; }
     ta := TouchArea {
         mouse-cursor: pointer;
@@ -268,6 +271,33 @@ component ItemCardView inherits Rectangle {
         padding-top: 12px;
         padding-bottom: 12px;
         spacing: 16px;
+        if root.item.checkable : VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px;
+                height: 18px;
+                border-radius: 5px;
+                background: root.item.checked ? #111111 : #ffffff;
+                border-width: root.item.checked ? 0px : 1.5px;
+                border-color: ck.has-hover ? #444444 : #bdbdbd;
+                animate background { duration: 100ms; }
+                Path {
+                    visible: root.item.checked;
+                    x: 4px;
+                    y: 4.5px;
+                    width: 10px;
+                    height: 9px;
+                    commands: "M 0 4.2 L 3.4 7.6 L 10 0.8";
+                    stroke: #ffffff;
+                    stroke-width: 1.8px;
+                    fill: transparent;
+                }
+                ck := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggled(root.item.idx); }
+                }
+            }
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 6px;
@@ -312,6 +342,7 @@ component ItemCardView inherits Rectangle {
 component KVRow inherits Rectangle {
     in property <string> k;
     in property <string> v;
+    in property <length> kw: 96px;
     height: 30px;
     HorizontalLayout {
         spacing: 12px;
@@ -319,8 +350,9 @@ component KVRow inherits Rectangle {
             text: root.k;
             font-size: 12px;
             color: #8a8a8a;
-            width: 96px;
+            width: root.kw;
             vertical-alignment: center;
+            overflow: elide;
         }
         Text {
             text: root.v;
@@ -370,6 +402,11 @@ export component MainWindow inherits Window {
     in-out property <string> cache-size-text;
     in-out property <string> history-count-text;
     in-out property <string> cache-count-text;
+    // 多选批量安装
+    in-out property <int> sel-count: 0;
+    in-out property <string> sel-text;
+    in-out property <string> sel-btn-label: "安装所选";
+    in-out property <bool> queue-running: false;
 
     // 详情弹窗
     in-out property <bool> detail-open: false;
@@ -388,6 +425,8 @@ export component MainWindow inherits Window {
     in-out property <int> confirm-idx: -1;
     in-out property <string> confirm-title;
     in-out property <string> confirm-note;
+    in-out property <string> confirm-btn-label: "确认下载并安装";
+    in-out property <bool> confirm-batch: false;
 
     callback scan-clicked();
     callback open-cat(int);
@@ -408,6 +447,10 @@ export component MainWindow inherits Window {
     callback open-log-dir();
     callback export-offline();
     callback import-offline();
+    callback toggle-select(int);
+    callback clear-selection();
+    callback open-batch-confirm();
+    callback cancel-queue();
 
     VerticalLayout {
         // 顶部栏
@@ -485,6 +528,13 @@ export component MainWindow inherits Window {
                     }
                     Rectangle { horizontal-stretch: 1; }
                     if root.busy : Text { text: root.busy-text; font-size: 12px; color: #111111; vertical-alignment: center; }
+                    if root.busy && root.queue-running : MButton {
+                        label: "取消剩余";
+                        btn-w: 84px;
+                        btn-h: 28px;
+                        small: true;
+                        clicked => { root.cancel-queue(); }
+                    }
                 }
             }
 
@@ -572,7 +622,26 @@ export component MainWindow inherits Window {
                     for r in root.rows : ItemCardView {
                         item: r;
                         activated(idx) => { root.open-item(idx); }
+                        toggled(idx) => { root.toggle-select(idx); }
                     }
+                }
+            }
+            if root.sel-count > 0 : Rectangle {
+                height: 48px;
+                border-radius: 10px;
+                background: #fafafa;
+                border-width: 1px;
+                border-color: #e6e6e6;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: 8px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 10px;
+                    Text { text: root.sel-text; font-size: 12px; color: #333333; vertical-alignment: center; }
+                    Rectangle { horizontal-stretch: 1; }
+                    MButton { label: "清空选择"; btn-w: 88px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.clear-selection(); } }
+                    MButton { label: root.sel-btn-label; primary: true; btn-w: 140px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-batch-confirm(); } }
                 }
             }
         }
@@ -915,7 +984,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
-                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; }
+                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? 190px : 96px; }
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
@@ -924,7 +993,7 @@ export component MainWindow inherits Window {
                             spacing: 10px;
                             Rectangle { horizontal-stretch: 1; }
                             MButton { label: "取消"; btn-w: 88px; clicked => { root.confirm-no(); } }
-                            MButton { label: "确认下载并安装"; primary: true; btn-w: 150px; clicked => { root.confirm-yes(root.confirm-idx); } }
+                            MButton { label: root.confirm-btn-label; primary: true; btn-w: 150px; clicked => { root.confirm-yes(root.confirm-idx); } }
                         }
                     }
                 }
