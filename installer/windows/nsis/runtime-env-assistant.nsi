@@ -78,6 +78,8 @@ Section "安装运行环境集成助手" SecMain
 SectionEnd
 
 Section "Uninstall"
+  DetailPrint "正在关闭运行环境集成助手..."
+  nsExec::ExecToLog 'taskkill /F /IM runtime-env-assistant.exe'
   Delete "$SMPROGRAMS\运行环境集成助手\运行环境集成助手.lnk"
   RMDir "$SMPROGRAMS\运行环境集成助手"
   Delete "$DESKTOP\运行环境集成助手.lnk"
