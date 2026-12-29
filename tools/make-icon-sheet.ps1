@@ -68,7 +68,7 @@ $hdrImg = [System.Drawing.Image]::FromFile((Join-Path $assets 'icon-64.png'))
 Draw-Img $hdrImg 56 34 56 56
 $hdrImg.Dispose()
 Draw-Text '运行环境集成助手 · 程序图标完整方案' $fontTitle 128 32 920 40 $ink
-Draw-Text '黑白极简  /  透明底无边框  /  黑色细线描边  /  拼合模块 + 校验对勾  /  Windows 多尺寸图标系统' $fontSub 128 72 1080 26 $gray
+Draw-Text '黑白极简  /  白色圆角底板  /  黑色细线描边  /  拼合模块 + 校验对勾  /  Windows 多尺寸图标系统' $fontSub 128 72 1080 26 $gray
 Draw-Text 'v1.1  ·  2026-12-30' $fontSmall 1320 48 224 24 $light 'Far'
 
 # ── 01 构图与比例 ──
@@ -106,7 +106,7 @@ Draw-Card 844 132 332 300 $soft $line
 Draw-Text '02  主图标' $fontH2 866 150 200 26 $ink
 $main256 = [System.Drawing.Image]::FromFile((Join-Path $assets 'icon-256.png'))
 Draw-Img $main256 928 190 160 160
-Draw-Text '透明底 · 黑色细线 #111111 · 不填充' $fontBody 866 364 288 22 $ink 'Center'
+Draw-Text '白色圆角底板 · 黑色细线 #111111 · 不填充' $fontBody 866 364 288 22 $ink 'Center'
 Draw-Text '桌面 / 开始菜单 / 任务栏 / 安装包 / 窗口' $fontSmall 866 392 288 20 $gray 'Center'
 
 # ── 03 深色场景反白版 ──
@@ -124,7 +124,7 @@ $w64 = [System.Drawing.Image]::FromFile((Join-Path $assets 'icon-256.png'))
 Draw-Img $w64 876 532 86 86
 Draw-Text '运行环境集成助手' (New-Object System.Drawing.Font('Microsoft YaHei UI', 27, [System.Drawing.FontStyle]::Bold, [System.Drawing.GraphicsUnit]::Pixel)) 982 538 480 38 $ink
 Draw-Text '只读检测 · 官方来源 · 可复验' (New-Object System.Drawing.Font('Microsoft YaHei UI', 15, [System.Drawing.FontStyle]::Regular, [System.Drawing.GraphicsUnit]::Pixel)) 983 578 480 26 $gray
-Draw-Text '顶栏左上角 40px 黑色细线条图标（icon-64.png），与桌面 / 安装包主图标同源；' $fontBody 866 660 650 24 $ink
+Draw-Text '顶栏左上角 40px 黑色细线条图标（icon-64.png），与桌面 / 安装包主图标同源（白色圆角底板）；' $fontBody 866 660 650 24 $ink
 Draw-Text '去掉黑底徽章，与白底黑字细线界面统一，留白通透、不抢标题。' $fontBody 866 690 650 24 $ink
 Draw-Text '界面其余部分保持白底黑字细线，图标不引入彩色、渐变或立体效果。' $fontSmall 866 738 650 22 $gray
 

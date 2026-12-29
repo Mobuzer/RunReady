@@ -26,18 +26,35 @@ function New-Rounded($x, $y, $w, $h, $r) {
 # 在 1024 画布上绘制母版（细线描边，不填充）。
 # kind = standard：256 设计网格（外框方块 86 / 间距 28 / 圆角 22 / 线宽 10）——用于 40px 及以上
 # kind = compact ：16 设计网格（外框方块 6 / 间距 2 / 圆角 1.6 / 线宽 1.15）——用于 16-32px 小尺寸
-function New-MarkBitmap([string]$kind, [System.Drawing.Color]$color, [int]$M = 1024) {
+function New-MarkBitmap([string]$kind, [System.Drawing.Color]$color, [int]$M = 1024, [switch]$WhiteTile) {
     $bmp = New-Object System.Drawing.Bitmap($M, $M, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::Transparent)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+    if ($kind -eq 'compact') { $s = $M / 16.0 } else { $s = $M / 256.0 }
+    if ($WhiteTile) {
+        if ($kind -eq 'compact') {
+            $px = 0.0; $py = 0.0; $pw = 16.0; $ph = 16.0; $pr = 3.2
+        } else {
+            $px = 6.0; $py = 6.0; $pw = 244.0; $ph = 244.0; $pr = 54.0
+        }
+        $tileBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(255, 255, 255, 255))
+        $tilePath = New-Rounded ($px * $s) ($py * $s) ($pw * $s) ($ph * $s) ($pr * $s)
+        $g.FillPath($tileBrush, $tilePath)
+        $tileBrush.Dispose(); $tilePath.Dispose()
+        if ($kind -ne 'compact') {
+            $edgePen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 216, 216, 216), [single](2.4 * $s))
+            $edgePath = New-Rounded (($px + 1.2) * $s) (($py + 1.2) * $s) (($pw - 2.4) * $s) (($ph - 2.4) * $s) (($pr - 1.2) * $s)
+            $g.DrawPath($edgePen, $edgePath)
+            $edgePen.Dispose(); $edgePath.Dispose()
+        }
+    }
     $pen = New-Object System.Drawing.Pen($color)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     if ($kind -eq 'compact') {
-        $s = $M / 16.0
         $tile = 6.0; $r = 1.6; $stroke = 1.15
         $x1 = 1.0; $x2 = 9.0; $y1 = 1.0; $y2 = 9.0
         $pts = @(
@@ -46,7 +63,6 @@ function New-MarkBitmap([string]$kind, [System.Drawing.Color]$color, [int]$M = 1
             (New-Object System.Drawing.PointF((14.05 * $s), (9.9 * $s)))
         )
     } else {
-        $s = $M / 256.0
         $tile = 86.0; $r = 22.0; $stroke = 10.0
         $x1 = 28.0; $x2 = 142.0; $y1 = 28.0; $y2 = 142.0
         $pts = @(
@@ -138,8 +154,8 @@ $sizes = 16, 20, 24, 32, 40, 48, 64, 128, 256
 $black = [System.Drawing.Color]::FromArgb(255, 17, 17, 17)
 $white = [System.Drawing.Color]::FromArgb(255, 255, 255, 255)
 
-$std = New-MarkBitmap 'standard' $black
-$small = New-MarkBitmap 'compact' $black
+$std = New-MarkBitmap 'standard' $black -WhiteTile
+$small = New-MarkBitmap 'compact' $black -WhiteTile
 $stdWhite = New-MarkBitmap 'standard' $white
 $smallWhite = New-MarkBitmap 'compact' $white
 
@@ -165,7 +181,7 @@ $std.Dispose(); $small.Dispose(); $stdWhite.Dispose(); $smallWhite.Dispose()
 Write-Output ("icon.ico -> {0} ({1} sizes)" -f (Join-Path $outDir 'icon.ico'), $n1)
 Write-Output ("icon-white.ico -> {0} ({1} sizes)" -f (Join-Path $outDir 'icon-white.ico'), $n2)
 
-$svg = @'
+$glyphSvg = @'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <title>运行环境集成助手</title>
   <g fill="none" stroke="#111111" stroke-width="10" stroke-linejoin="round">
@@ -176,7 +192,19 @@ $svg = @'
   <path d="M154 188 L177 209 L219 152" fill="none" stroke="#111111" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 '@
-Set-Content -LiteralPath (Join-Path $outDir 'icon.svg') -Value $svg -Encoding UTF8
-$svgWhite = $svg.Replace('#111111', '#FFFFFF')
+$svgWhite = $glyphSvg.Replace('#111111', '#FFFFFF')
 Set-Content -LiteralPath (Join-Path $outDir 'icon-white.svg') -Value $svgWhite -Encoding UTF8
+$plateSvg = @'
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>运行环境集成助手</title>
+  <rect x="6" y="6" width="244" height="244" rx="48" fill="#FFFFFF" stroke="#D8D8D8" stroke-width="2.4"/>
+  <g fill="none" stroke="#111111" stroke-width="10" stroke-linejoin="round">
+    <rect x="33" y="33" width="76" height="76" rx="17"/>
+    <rect x="147" y="33" width="76" height="76" rx="17"/>
+    <rect x="33" y="147" width="76" height="76" rx="17"/>
+  </g>
+  <path d="M154 188 L177 209 L219 152" fill="none" stroke="#111111" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+'@
+Set-Content -LiteralPath (Join-Path $outDir 'icon.svg') -Value $plateSvg -Encoding UTF8
 Write-Output "icon.svg / icon-white.svg / icon-*.png -> $outDir"
