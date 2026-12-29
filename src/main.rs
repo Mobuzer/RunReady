@@ -105,6 +105,8 @@ struct ScanState {
     items: Vec<Item>,
     filter: i32,
     current_cat: i32,
+    /// 全局搜索关键词（仅搜索视图使用，打开分类或首页入口时清空）
+    query: String,
     /// 已勾选的组件 id（只允许 A 级且缺失/可更新的可安装项）
     selected: std::collections::HashSet<String>,
     /// 确认弹窗是否处于「批量安装」模式
@@ -584,11 +586,44 @@ fn is_selectable(item: &Item, rules: &Rules) -> bool {
     item.level == Level::A && matches!(item.status, Status::Missing | Status::Outdated) && rules.can_auto_install(&item.id)
 }
 
-fn item_in_view(i: &Item, cat: i32, filter: i32, rules: &Rules) -> bool {
+/// 跨七大类关键词匹配：空格分隔的多个关键词需全部命中（名称、ID、分类、检测依据、建议、规则说明/适用对象）
+fn item_matches_query(i: &Item, rules: &Rules, query_lower: &str) -> bool {
+    if query_lower.is_empty() {
+        return true;
+    }
+    let cat = cat_def(i.category);
+    let mut hay = format!(
+        "{} {} {} {} {} {}",
+        i.name, i.id, i.arch, i.basis, i.action, cat.name
+    )
+    .to_lowercase();
+    if let Some(r) = rules.get(&i.id) {
+        hay.push(' ');
+        hay.push_str(&r.desc.to_lowercase());
+        hay.push(' ');
+        hay.push_str(&r.who.to_lowercase());
+    }
+    query_lower.split_whitespace().all(|t| term_matches(&hay, t))
+}
+
+/// 单个关键词命中判断，支持常见简称（VC++ / VC / VCRedist → Visual C++，dotnet / netfx → .NET）
+fn term_matches(hay: &str, term: &str) -> bool {
+    if hay.contains(term) {
+        return true;
+    }
+    let alias = match term {
+        "vc++" | "vc" | "vcredist" | "visualc++" => "visual c++",
+        "dotnet" | "netfx" => ".net",
+        _ => return false,
+    };
+    hay.contains(alias)
+}
+
+fn item_in_view(i: &Item, cat: i32, filter: i32, rules: &Rules, query_lower: &str) -> bool {
     if cat != 0 && i.category != cat {
         return false;
     }
-    match filter {
+    let pass_filter = match filter {
         1 => i.status == Status::Missing,
         2 => i.status == Status::Installed,
         3 => i.status == Status::Unknown,
@@ -596,14 +631,23 @@ fn item_in_view(i: &Item, cat: i32, filter: i32, rules: &Rules) -> bool {
         5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
         6 => tier_key_for(rules, &i.id) == "common",
         _ => true,
-    }
+    };
+    pass_filter && item_matches_query(i, rules, query_lower)
 }
 
-fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &std::collections::HashSet<String>) -> Vec<ItemRow> {
+fn build_rows(
+    items: &[Item],
+    rules: &Rules,
+    cat: i32,
+    filter: i32,
+    selected: &std::collections::HashSet<String>,
+    query: &str,
+) -> Vec<ItemRow> {
+    let q = query.trim().to_lowercase();
     items
         .iter()
         .enumerate()
-        .filter(|(_, i)| item_in_view(i, cat, filter, rules))
+        .filter(|(_, i)| item_in_view(i, cat, filter, rules, &q))
         .map(|(idx, i)| {
             let tk = tier_key_for(rules, &i.id);
             ItemRow {
@@ -729,14 +773,20 @@ fn sync_sel_ui(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
 }
 
 fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
-    let (rows, count, selectable, all_selected) = {
+    let (rows, count, selectable, all_selected, query) = {
         let s = state.lock().unwrap();
-        let rows = build_rows(&s.items, rules, s.current_cat, s.filter, &s.selected);
+        let rows = build_rows(&s.items, rules, s.current_cat, s.filter, &s.selected, &s.query);
         let count = rows.len();
         let selectable = rows.iter().filter(|r| r.checkable).count();
         let all_selected = selectable > 0 && rows.iter().filter(|r| r.checkable).all(|r| r.checked);
-        (rows, count, selectable, all_selected)
+        (rows, count, selectable, all_selected, s.query.trim().to_string())
     };
+    let searching = !query.is_empty();
+    ui.set_search_active(searching);
+    if searching {
+        ui.set_cat_title(format!("搜索“{}”", query).into());
+        ui.set_cat_desc("跨七大类搜索：匹配组件名称、分类、说明、检测依据与适用对象；点条目看详情，可安装项支持一键全选".into());
+    }
     ui.set_select_all_visible(selectable > 0);
     ui.set_select_all_label(if all_selected { "取消全选".to_string() } else { format!("全选可装（{}）", selectable) }.into());
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
@@ -1409,8 +1459,11 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = state.lock().unwrap();
                 s.current_cat = id;
                 s.filter = 0;
+                s.query.clear();
             }
             let c = cat_def(id);
+            ui.set_search_query("".into());
+            ui.set_search_active(false);
             ui.set_current_cat(id);
             ui.set_filter(0);
             ui.set_cat_title(c.name.into());
@@ -1420,11 +1473,78 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 回调：顶部全局搜索（回车或点「搜索」）→ 跨七大类搜索结果视图
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_search_submit(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            let q = ui.get_search_query().trim().to_string();
+            if q.is_empty() {
+                ui.set_status_text("请输入要搜索的组件关键词，例如 VC++、.NET、CUDA".into());
+                return;
+            }
+            if state.lock().unwrap().items.is_empty() {
+                ui.set_status_text("还没有扫描结果，请先点右上角「重新扫描」后再搜索".into());
+                return;
+            }
+            {
+                let mut s = state.lock().unwrap();
+                s.query = q.clone();
+                s.current_cat = 0;
+                s.filter = 0;
+            }
+            ui.set_current_cat(0);
+            ui.set_filter(0);
+            ui.set_page(1);
+            refresh_rows(&ui, &state, &rules);
+            let n = state
+                .lock()
+                .unwrap()
+                .items
+                .iter()
+                .filter(|i| item_in_view(i, 0, 0, &rules, &q.to_lowercase()))
+                .count();
+            ui.set_status_text(format!("搜索“{}”：匹配 {} 项（跨七大类，仅查询本机规则库）", q, n).into());
+        });
+    }
+
+    // 回调：清除搜索，回到全部组件全局列表
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_clear_search(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            {
+                let mut s = state.lock().unwrap();
+                s.query.clear();
+                s.current_cat = 0;
+                s.filter = 0;
+            }
+            ui.set_search_query("".into());
+            ui.set_current_cat(0);
+            ui.set_filter(0);
+            ui.set_cat_title("全部组件（跨七大类）".into());
+            ui.set_cat_desc("全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签".into());
+            ui.set_page(1);
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
     // 回调：回首页
     {
         let ui_weak = ui.as_weak();
+        let state = state.clone();
         ui.on_go_home(move || {
             if let Some(ui) = ui_weak.upgrade() {
+                state.lock().unwrap().query.clear();
+                ui.set_search_query("".into());
+                ui.set_search_active(false);
                 ui.set_page(0);
             }
         });
@@ -1462,7 +1582,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = state.lock().unwrap();
                 s.current_cat = 0;
                 s.filter = filter;
+                s.query.clear();
             }
+            ui.set_search_query("".into());
+            ui.set_search_active(false);
             ui.set_current_cat(0);
             ui.set_filter(filter);
             ui.set_cat_title(if filter == 1 { "全部缺失项（跨七大类）".into() } else { "全部组件（跨七大类）".to_string().into() });
@@ -1493,7 +1616,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let mut s = state.lock().unwrap();
                 s.current_cat = 0;
                 s.filter = filter;
+                s.query.clear();
             }
+            ui.set_search_query("".into());
+            ui.set_search_active(false);
             ui.set_current_cat(0);
             ui.set_filter(filter);
             if has_pending {
@@ -1634,10 +1760,11 @@ fn main() -> Result<(), slint::PlatformError> {
             {
                 let mut s = state.lock().unwrap();
                 let (cat, filter) = (s.current_cat, s.filter);
+                let q = s.query.trim().to_lowercase();
                 let ids: Vec<String> = s
                     .items
                     .iter()
-                    .filter(|i| item_in_view(i, cat, filter, &rules) && is_selectable(i, &rules))
+                    .filter(|i| item_in_view(i, cat, filter, &rules, &q) && is_selectable(i, &rules))
                     .map(|i| i.id.clone())
                     .collect();
                 let all = !ids.is_empty() && ids.iter().all(|id| s.selected.contains(id));
@@ -2619,6 +2746,24 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     }
 
+    if let Ok(q) = std::env::var("REA_DEMO_SEARCH") {
+        let q = q.trim().to_string();
+        if !q.is_empty() {
+            {
+                let mut s = state.lock().unwrap();
+                s.current_cat = 0;
+                s.filter = 0;
+                s.query = q.clone();
+            }
+            ui.set_search_query(q.into());
+            ui.set_current_cat(0);
+            ui.set_filter(0);
+            ui.set_page(1);
+            let cur = Rules::load(&root);
+            refresh_rows(&ui, &state, &cur);
+        }
+    }
+
     // 让主窗口接受从资源管理器拖入的 exe / dll（软件诊断页）
     // 注意：窗口句柄要等事件循环跑起来才可用，所以放到启动后的定时器里做
     {
@@ -2782,19 +2927,42 @@ mod tests {
             test_item("netfx48", 2, Status::Installed, Level::A),
         ];
         let sel = std::collections::HashSet::new();
-        let all = build_rows(&items, &r, 0, 0, &sel);
+        let all = build_rows(&items, &r, 0, 0, &sel, "");
         assert_eq!(all.len(), 4, "全局分类应显示所有分类");
         assert_eq!(all[0].tier.as_str(), "常用");
         assert_eq!(all[1].tier.as_str(), "按需");
         assert_eq!(all[2].tier.as_str(), "特定");
-        let missing = build_rows(&items, &r, 0, 1, &sel);
+        let missing = build_rows(&items, &r, 0, 1, &sel, "");
         assert_eq!(missing.len(), 2);
-        let common_pending = build_rows(&items, &r, 0, 5, &sel);
+        let common_pending = build_rows(&items, &r, 0, 5, &sel, "");
         assert_eq!(common_pending.len(), 1);
         assert_eq!(common_pending[0].name.as_str(), "vc2015_x64");
-        let common_all = build_rows(&items, &r, 0, 6, &sel);
+        let common_all = build_rows(&items, &r, 0, 6, &sel, "");
         assert_eq!(common_all.len(), 2, "常用全部应包含常用档位所有状态");
-        let cat2 = build_rows(&items, &r, 2, 0, &sel);
+        let cat2 = build_rows(&items, &r, 2, 0, &sel, "");
         assert_eq!(cat2.len(), 1);
+    }
+
+    #[test]
+    fn build_rows_keyword_search_and_filters() {
+        let r = Rules::embedded();
+        let mut vc = test_item("vc2015_x64", 1, Status::Missing, Level::A);
+        vc.name = "Visual C++ 2015-2022 Redistributable (x64)".into();
+        let mut cuda = test_item("cuda_toolkit", 4, Status::Missing, Level::B);
+        cuda.name = "NVIDIA CUDA Toolkit".into();
+        let mut net = test_item("netfx48", 2, Status::Installed, Level::A);
+        net.name = ".NET Framework 4.8".into();
+        let items = vec![vc, cuda, net];
+        let sel = std::collections::HashSet::new();
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "vc++").len(), 1, "按名称关键词匹配且不区分大小写");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "vcredist").len(), 1, "常见简称可命中 Visual C++");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "dotnet").len(), 1, "dotnet 简称可命中 .NET");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "CUDA").len(), 1, "大写关键词也能命中");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "framework 4.8").len(), 1, "空格分隔多个关键词需全部命中");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "cuda 4.8").len(), 0, "多个关键词不能跨条目拼接命中");
+        assert_eq!(build_rows(&items, &r, 0, 0, &sel, "不存在的关键词").len(), 0);
+        assert_eq!(build_rows(&items, &r, 4, 0, &sel, "cuda").len(), 1, "搜索可叠加分类范围");
+        assert_eq!(build_rows(&items, &r, 1, 0, &sel, "cuda").len(), 0, "分类外条目不命中");
+        assert_eq!(build_rows(&items, &r, 0, 2, &sel, "framework").len(), 1, "搜索可叠加状态筛选");
     }
 }
