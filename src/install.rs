@@ -183,6 +183,37 @@ fn run_direct(file: &str, args: &[String]) -> Result<i32, String> {
     Ok(st.code().unwrap_or(-1))
 }
 
+/// 把系统还原点标记整理成用户能看懂的短句，避免把底层英文/长错误原样顶到界面
+fn restore_note(rp: &str) -> String {
+    if rp.starts_with("已创建") {
+        return "已创建系统还原点".to_string();
+    }
+    let low = rp.to_lowercase();
+    if rp.contains("未创建的") || rp.contains("尚未创建") {
+        return "系统还原点未创建（不影响继续）".to_string();
+    }
+    if rp.contains("禁用了该服务") || rp.contains("没有启用") || low.contains("disabled") || low.contains("service") {
+        return "系统还原点未创建（系统保护未开启，不影响继续）".to_string();
+    }
+    if rp == "未记录" || rp.is_empty() {
+        return "系统还原点状态未记录（不影响继续）".to_string();
+    }
+    // 其他失败原因：只保留第一行并截断，避免界面被长报错淹没
+    let brief: String = rp.lines().next().unwrap_or(rp).chars().take(40).collect();
+    format!("系统还原点未创建（{}，不影响继续）", brief)
+}
+
+/// 常见安装器失败退出码的用户可读说明
+fn failure_reason(code: i32) -> String {
+    match code {
+        112 | -2147024784 => "安装失败：系统盘（C 盘）可用空间不足，请先清理出足够空间后重试（退出码 112 / 0x80070070）".to_string(),
+        5 | -2147024891 => "安装失败：权限不足或访问被拒绝（退出码 5）".to_string(),
+        1602 | -2147024882 => "安装已取消（退出码 1602）".to_string(),
+        1618 | 1619 => "安装失败：另一个安装程序正在运行，请稍后重试（退出码 1618）".to_string(),
+        _ => format!("安装程序退出码 {}（失败/被取消/需要手动处理）", code),
+    }
+}
+
 pub fn run_install(root: &Path, rules: &Rules, id: &str, base_dir: &Path, proxy: Option<&str>, progress: &dyn Fn(String)) -> Outcome {
     let Some(rule) = rules.get(id) else {
         return Outcome::fail("规则库中没有该组件的安装信息，无法自动安装");
@@ -301,15 +332,15 @@ pub fn run_install(root: &Path, rules: &Rules, id: &str, base_dir: &Path, proxy:
         Ok((code, rp)) => {
             let reboot = code == 3010;
             let ok = code == 0 || code == 1641 || code == 3010;
-            let rp_note = if rp.starts_with("已创建") { "已创建系统还原点".to_string() } else { format!("系统还原点{}（不影响继续，但不能当万能保险）", rp) };
+            let rp_note = restore_note(&rp);
             let mut msg = if ok {
                 format!("安装程序已结束（退出码 {}），{}。正在复验…", code, rp_note)
             } else if code == 9009 {
                 format!("安装程序启动失败（退出码 9009），{}", rp_note)
             } else {
-                format!("安装程序退出码 {}（失败/被取消/需要手动处理），{}", code, rp_note)
+                format!("{}，{}", failure_reason(code), rp_note)
             };
-            if rule.reboot || reboot {
+            if ok && (rule.reboot || reboot) {
                 msg.push_str(" 该组件通常需要重启后生效，本工具不会自动重启。");
             }
             crate::log_line(root, &format!("[install] {} 结束 code={} 结果={} 还原点={}", id, code, if ok { "成功" } else { "失败" }, rp_note));
@@ -319,5 +350,28 @@ pub fn run_install(root: &Path, rules: &Rules, id: &str, base_dir: &Path, proxy:
             crate::log_line(root, &format!("[install] {} 异常：{}", id, e));
             Outcome::fail(e)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failure_reason_disk_full_is_explained() {
+        let s = failure_reason(112);
+        assert!(s.contains("磁盘") || s.contains("空间不足"), "got: {}", s);
+        assert!(failure_reason(-2147024784).contains("0x80070070"));
+        assert!(failure_reason(1602).contains("取消"));
+        assert!(failure_reason(42).contains("42"));
+    }
+
+    #[test]
+    fn restore_note_short_and_friendly() {
+        assert_eq!(restore_note("已创建"), "已创建系统还原点");
+        let s = restore_note("未创建：由于以下错误，无法运行此命令: 由于禁用了该服务或没有启用与该服务关联的设备，无法启动该服务。");
+        assert_eq!(s, "系统还原点未创建（系统保护未开启，不影响继续）");
+        assert!(restore_note("未创建：Some very long error\nsecond line").contains("不影响继续"));
+        assert!(!restore_note("未创建：Some very long error\nsecond line").contains('\n'));
     }
 }
