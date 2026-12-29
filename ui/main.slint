@@ -1595,7 +1595,7 @@ export component MainWindow inherits Window {
                 alignment: center;
                 Rectangle {
                     width: 760px;
-                    height: Math.min(600px, 300px + root.diag-app-rows.length * 62px);
+                    height: Math.min(580px, 224px + root.diag-app-rows.length * 60px);
                     border-radius: 14px;
                     background: #ffffff;
                     border-width: 1px;
@@ -1607,7 +1607,7 @@ export component MainWindow inherits Window {
                         padding-bottom: 16px;
                         spacing: 10px;
                         Text { text: "选择已安装的软件"; font-size: 18px; font-weight: 700; color: #111111; }
-                        Text { text: "从本机注册表读取已安装程序（只读）；选中后会找到它的主程序 exe 分析依赖，不运行该程序、不联网。"; font-size: 12px; color: #777777; wrap: word-wrap; }
+                        Text { text: "从本机注册表与开始菜单快捷方式读取已安装程序（只读）；选中后会找到它的主程序 exe 分析依赖，不运行该程序、不联网。"; font-size: 12px; color: #777777; wrap: word-wrap; }
                         MInput { text <=> root.diag-app-query; hint: "按名称筛选，例如：Steam、7-Zip、QQ"; changed(t) => { root.diag-app-query-changed(t); } }
                         if root.diag-app-rows.length == 0 : Rectangle {
                             vertical-stretch: 1;

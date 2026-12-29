@@ -32,11 +32,11 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 
 ## 当前实测情况（2026-12-30 更新）
 
-- **已走通的真实安装**：winget（7-Zip 26.6.0）、exe（.NET 8 Desktop Runtime，下载→签名→SHA-256→提权安装→复验通过）、**msi（XNA Framework 4.0 Refresh，微软官方 `xnafx40_redist.msi`，SHA-256 比对→msiexec 静默安装→复验 4.0.30901.0 通过）**、dism 失败路径（NetFx3 在 C 盘空间不足时返回 112 并给出可读原因）。
-- **仍在推进**：dism（NetFx3）成功路径仍在等待 C 盘空间与 Windows 服务组件收尾后复测；干净 Win10/11 虚拟机 + 真实 U 盘离线端到端回归尚未执行（仅本机离线导出/导入与篡改拒绝验证）。
+- **已走通的真实安装**：winget（7-Zip 26.6.0）、exe（.NET 8 Desktop Runtime，下载→签名→SHA-256→提权安装→复验通过）、**msi（XNA Framework 4.0 Refresh，微软官方 `xnafx40_redist.msi`，SHA-256 比对→msiexec 静默安装→复验 4.0.30901.0 通过）**、**dism（NetFx3，运行环境集成助手触发的 DISM 在 Windows Update 收尾后成功将 NetFx3 置为 Enabled，复扫显示已安装 3.5 (Release 0)，DISM 日志 `Reboot required=no`）**；112 磁盘不足失败提示仍保留并已验证。
+- **未完成（最后阶段再做）**：干净 Win10/11 虚拟机 + 真实 U 盘离线端到端回归尚未执行（仅本机离线导出/导入与篡改拒绝验证）；程序发布也未进行（按要求只提交本地 Git）。
 - **安装包**：`data\build-installers.ps1` 可一次生成便携 zip、NSIS 安装 exe、WiX MSI 到 `dist\`；安装包尚未做代码签名（无证书），SmartScreen 可能提示未知发布者。
 - **自动检查更新 / 匿名统计**：仍固定关闭展示，不联网检查程序更新、不采集数据；规则库在线检查更新为手动按钮触发。
-- **未实现的小项**：启动菜单 `.lnk` 快捷方式兜底识别 MSI 软件暂未加入（现有卸载注册表 + DisplayIcon/InstallLocation/卸载目录/Program Files 同名目录回退已可识别本机 41 个软件，包括 7-Zip）。
+- **已安装软件识别**：卸载注册表（DisplayIcon / InstallLocation / 卸载目录 / Program Files 同名目录）之外新增**开始菜单 `.lnk` 快捷方式兜底**，本机可分析软件从 41 个增至 78 个；搜索框已用真实虚拟键码序列实测逐键输入筛选。
 
 ## 目录结构
 

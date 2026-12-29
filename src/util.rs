@@ -495,6 +495,65 @@ fn find_exe_in_location(loc: &str, app_name: &str) -> Option<PathBuf> {
     best.map(|(_, p)| p)
 }
 
+fn lnk_skip_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    const BAD: [&str; 12] = [
+        "uninstall", "卸载", "help", "帮助", "readme", "说明", "license", "许可", "website", "官网", "主页", "文档",
+    ];
+    BAD.iter().any(|b| lower.contains(b))
+}
+
+fn parse_lnk_line(line: &str) -> Option<(String, String)> {
+    let mut parts = line.trim().splitn(3, '|');
+    if parts.next()? != "LNK" {
+        return None;
+    }
+    let name = parts.next()?.trim().to_string();
+    let target = parts.next()?.trim().to_string();
+    if name.is_empty() || target.is_empty() || lnk_skip_name(&name) {
+        return None;
+    }
+    let p = PathBuf::from(&target);
+    if !p.is_file() {
+        return None;
+    }
+    if p.extension().map(|e| e.to_string_lossy().eq_ignore_ascii_case("exe")) != Some(true) {
+        return None;
+    }
+    let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+    if stem.is_empty() || !exe_name_ok(&stem) {
+        return None;
+    }
+    Some((name, target))
+}
+
+/// 读取当前用户与所有用户的开始菜单快捷方式（.lnk），作为注册表扫描的兜底来源。
+/// 主要补齐只有 MSI 卸载项、没有 DisplayIcon/InstallLocation/可定位卸载程序的软件。
+fn list_start_menu_shortcuts() -> Vec<(String, String)> {
+    let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+try {
+  $ws = New-Object -ComObject WScript.Shell
+  $dirs = @([Environment]::GetFolderPath('Programs'), [Environment]::GetFolderPath('CommonPrograms')) | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -Unique
+  foreach ($d in $dirs) {
+    Get-ChildItem -LiteralPath $d -Recurse -Filter *.lnk -File -ErrorAction SilentlyContinue | ForEach-Object {
+      try {
+        $s = $ws.CreateShortcut($_.FullName)
+        $t = $s.TargetPath
+        if ($t -and $t.ToLower().EndsWith('.exe') -and (Test-Path -LiteralPath $t)) {
+          Write-Output ('LNK|' + $_.BaseName + '|' + $t)
+        }
+      } catch {}
+    }
+  }
+} catch {}
+"#;
+    match run_ps(script) {
+        Ok(out) => out.lines().filter_map(parse_lnk_line).collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 /// 列出本机已安装软件（从卸载注册表读取），尽量定位到可分析的主程序 exe
 pub fn list_installed_apps() -> Vec<InstalledApp> {
     let sources = [
@@ -612,7 +671,41 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
             out.push(InstalledApp { name, version, publisher, path });
         }
     }
+    // 6) 兜底：开始菜单 .lnk 快捷方式（补齐注册表条目缺少可定位主程序的 MSI/绿色软件）
+    for (name, path) in list_start_menu_shortcuts() {
+        let path_key = path.to_lowercase();
+        if seen_paths.contains(&path_key) {
+            continue;
+        }
+        let name_key = norm_name(&name);
+        if !name_key.is_empty() && seen_names.contains(&name_key) {
+            continue;
+        }
+        seen_paths.push(path_key);
+        if !name_key.is_empty() {
+            seen_names.push(name_key);
+        }
+        out.push(InstalledApp { name, version: String::new(), publisher: String::new(), path });
+    }
     out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out.truncate(160);
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lnk_lines_filter_skip_names_and_bad_format() {
+        assert!(lnk_skip_name("Uninstall Foo"));
+        assert!(lnk_skip_name("卸载 Foo"));
+        assert!(lnk_skip_name("Foo 帮助"));
+        assert!(lnk_skip_name("Foo Website"));
+        assert!(!lnk_skip_name("7-Zip File Manager"));
+        assert!(!lnk_skip_name("Visual Studio Code"));
+        assert!(parse_lnk_line("not-a-lnk|name|C:\\x.exe").is_none());
+        assert!(parse_lnk_line("LNK|Uninstall Foo|C:\\Windows\\notepad.exe").is_none());
+        assert!(parse_lnk_line("LNK|Missing Target|C:\\definitely\\not\\here\\x.exe").is_none());
+    }
 }
