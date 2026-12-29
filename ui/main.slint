@@ -646,20 +646,12 @@ export component MainWindow inherits Window {
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 10px;
-                // 品牌标记：黑色圆角徽章 + 反白主图标（与程序图标同一图形）
-                Rectangle {
-                    width: 34px;
-                    height: 34px;
-                    border-radius: 8px;
-                    background: #111111;
-                    Image {
-                        x: 2px;
-                        y: 2px;
-                        width: 30px;
-                        height: 30px;
-                        source: @image-url("../assets/icon-white-64.png");
-                        image-fit: contain;
-                    }
+                // 品牌标记：黑色细线条主图标（与程序图标同一图形）
+                Image {
+                    width: 40px;
+                    height: 40px;
+                    source: @image-url("../assets/icon-64.png");
+                    image-fit: contain;
                 }
                 VerticalLayout {
                     alignment: center;

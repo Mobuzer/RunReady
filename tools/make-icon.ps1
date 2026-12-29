@@ -1,9 +1,9 @@
 ﻿# 生成「运行环境集成助手」程序图标全套资产
-# 方案：透明底、黑白极简、无边框 —— 拼合模块（集成各类运行环境）+ 对勾（检测/补齐/校验通过）
+# 方案：透明底、黑白极简、无边框、黑色细线条 —— 拼合模块（集成各类运行环境）+ 对勾（检测/补齐/校验通过）
 # 输出：
 #   assets\icon.svg / icon-white.svg           标准矢量母版（256 网格）
 #   assets\icon-<size>.png                     16/20/24/32/40/48/64/128/256 各尺寸预览
-#   assets\icon.ico                            主图标（9 尺寸；16-32 使用小尺寸加粗母版，40+ 使用标准母版）
+#   assets\icon.ico                            主图标（9 尺寸；16-32 使用小尺寸细线母版，40+ 使用标准母版）
 #   assets\icon-white.ico / icon-white-64.png  反白版（深色任务栏/深色背景）
 #   assets\icon-preview.png / icon-white-preview.png  256 预览
 Add-Type -AssemblyName System.Drawing
@@ -23,45 +23,47 @@ function New-Rounded($x, $y, $w, $h, $r) {
     return $p
 }
 
-# 在 1024 画布上绘制母版。
-# kind = standard：256 设计网格（方块 86 / 间距 28 / 圆角 22 / 对勾线宽 26）——用于 40px 及以上
-# kind = compact ：16 设计网格（方块 6 / 间距 2 / 圆角 1.6 / 对勾线宽 2.1）——用于 16-32px 小尺寸，加粗更清晰
+# 在 1024 画布上绘制母版（细线描边，不填充）。
+# kind = standard：256 设计网格（外框方块 86 / 间距 28 / 圆角 22 / 线宽 10）——用于 40px 及以上
+# kind = compact ：16 设计网格（外框方块 6 / 间距 2 / 圆角 1.6 / 线宽 1.15）——用于 16-32px 小尺寸
 function New-MarkBitmap([string]$kind, [System.Drawing.Color]$color, [int]$M = 1024) {
     $bmp = New-Object System.Drawing.Bitmap($M, $M, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
     $g = [System.Drawing.Graphics]::FromImage($bmp)
     $g.Clear([System.Drawing.Color]::Transparent)
     $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
-    $brush = New-Object System.Drawing.SolidBrush($color)
     $pen = New-Object System.Drawing.Pen($color)
     $pen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
     $pen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
     if ($kind -eq 'compact') {
         $s = $M / 16.0
-        $tile = 6.0; $gap = 2.0; $r = 1.6; $stroke = 2.1
+        $tile = 6.0; $r = 1.6; $stroke = 1.15
         $x1 = 1.0; $x2 = 9.0; $y1 = 1.0; $y2 = 9.0
         $pts = @(
-            (New-Object System.Drawing.PointF((9.9 * $s), (11.6 * $s))),
-            (New-Object System.Drawing.PointF((11.5 * $s), (13.1 * $s))),
-            (New-Object System.Drawing.PointF((14.2 * $s), (9.7 * $s)))
+            (New-Object System.Drawing.PointF((9.95 * $s), (11.75 * $s))),
+            (New-Object System.Drawing.PointF((11.45 * $s), (13.15 * $s))),
+            (New-Object System.Drawing.PointF((14.05 * $s), (9.9 * $s)))
         )
     } else {
         $s = $M / 256.0
-        $tile = 86.0; $gap = 28.0; $r = 22.0; $stroke = 26.0
+        $tile = 86.0; $r = 22.0; $stroke = 10.0
         $x1 = 28.0; $x2 = 142.0; $y1 = 28.0; $y2 = 142.0
         $pts = @(
-            (New-Object System.Drawing.PointF((155.0 * $s), (187.0 * $s))),
-            (New-Object System.Drawing.PointF((177.0 * $s), (208.0 * $s))),
-            (New-Object System.Drawing.PointF((220.0 * $s), (150.0 * $s)))
+            (New-Object System.Drawing.PointF((154.0 * $s), (188.0 * $s))),
+            (New-Object System.Drawing.PointF((177.0 * $s), (209.0 * $s))),
+            (New-Object System.Drawing.PointF((219.0 * $s), (152.0 * $s)))
         )
     }
-    $g.FillPath($brush, (New-Rounded ($x1 * $s) ($y1 * $s) ($tile * $s) ($tile * $s) ($r * $s)))
-    $g.FillPath($brush, (New-Rounded ($x2 * $s) ($y1 * $s) ($tile * $s) ($tile * $s) ($r * $s)))
-    $g.FillPath($brush, (New-Rounded ($x1 * $s) ($y2 * $s) ($tile * $s) ($tile * $s) ($r * $s)))
     $pen.Width = [single]($stroke * $s)
+    $inset = $stroke / 2.0
+    $ow = ($tile - $stroke) * $s
+    $or = ($r - $inset) * $s
+    foreach ($pos in @(@($x1, $y1), @($x2, $y1), @($x1, $y2))) {
+        $g.DrawPath($pen, (New-Rounded (($pos[0] + $inset) * $s) (($pos[1] + $inset) * $s) $ow $ow $or))
+    }
     $g.DrawLines($pen, [System.Drawing.PointF[]]$pts)
-    $g.Dispose(); $pen.Dispose(); $brush.Dispose()
+    $g.Dispose(); $pen.Dispose()
     return $bmp
 }
 
@@ -166,12 +168,12 @@ Write-Output ("icon-white.ico -> {0} ({1} sizes)" -f (Join-Path $outDir 'icon-wh
 $svg = @'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
   <title>运行环境集成助手</title>
-  <g fill="#111111">
-    <rect x="28" y="28" width="86" height="86" rx="22"/>
-    <rect x="142" y="28" width="86" height="86" rx="22"/>
-    <rect x="28" y="142" width="86" height="86" rx="22"/>
+  <g fill="none" stroke="#111111" stroke-width="10" stroke-linejoin="round">
+    <rect x="33" y="33" width="76" height="76" rx="17"/>
+    <rect x="147" y="33" width="76" height="76" rx="17"/>
+    <rect x="33" y="147" width="76" height="76" rx="17"/>
   </g>
-  <path d="M155 187 L177 208 L220 150" fill="none" stroke="#111111" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M154 188 L177 209 L219 152" fill="none" stroke="#111111" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
 '@
 Set-Content -LiteralPath (Join-Path $outDir 'icon.svg') -Value $svg -Encoding UTF8
