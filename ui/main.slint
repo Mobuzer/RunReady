@@ -698,10 +698,12 @@ export component MainWindow inherits Window {
                     padding-top: 8px;
                     padding-bottom: 8px;
                     spacing: 10px;
-                    Text { text: root.sel-text; font-size: 12px; color: #333333; vertical-alignment: center; }
+                    if root.busy : Text { text: root.busy-text; font-size: 12px; color: #111111; vertical-alignment: center; overflow: elide; }
+                    if !root.busy : Text { text: root.sel-text; font-size: 12px; color: #333333; vertical-alignment: center; }
                     Rectangle { horizontal-stretch: 1; }
-                    MButton { label: "清空选择"; btn-w: 88px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.clear-selection(); } }
-                    MButton { label: root.sel-btn-label; primary: true; btn-w: 140px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-batch-confirm(); } }
+                    if root.busy && root.queue-running : MButton { label: "取消剩余"; btn-w: 96px; btn-h: 30px; small: true; clicked => { root.cancel-queue(); } }
+                    if !root.busy : MButton { label: "清空选择"; btn-w: 88px; btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.clear-selection(); } }
+                    if !root.busy : MButton { label: root.sel-btn-label; primary: true; btn-w: 140px; btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.open-batch-confirm(); } }
                 }
             }
         }

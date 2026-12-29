@@ -87,7 +87,8 @@ pwsh tools\make-icon.ps1
 - `REA_DEMO_EXPORT=1` 扫描完成后自动导出一次报告；
 - `REA_DEMO_OFFLINE_EXPORT=<目录>` / `REA_DEMO_OFFLINE_IMPORT=<目录>` 启动时直接导出 / 导入离线包（不弹选择框）；
 - `REA_DEMO_SELECT=<id1,id2,...>` 扫描完成后自动勾选这些条目（配合 `REA_DEMO_BATCH=1` 直接弹出批量安装确认框）；
-- `REA_DEMO_CUSTOM=1` 扫描完成后直接打开「自定义检测项」弹窗；`REA_DEMO_CUSTOM_ADD=<名称>|<exe/dir/service>|<目标>` 扫描完成后自动添加一条自定义检测项。
+- `REA_DEMO_CUSTOM=1` 扫描完成后直接打开「自定义检测项」弹窗；`REA_DEMO_CUSTOM_ADD=<名称>|<exe/dir/service>|<目标>` 扫描完成后自动添加一条自定义检测项；
+- `REA_DEMO_BUSY=1`（配合 `REA_DEMO_SELECT` 与分类页）仅模拟批量队列运行中的界面状态，用于验收进度条与「取消剩余」入口，不会启动任何安装。
 
 ## 安全边界
 

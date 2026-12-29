@@ -838,6 +838,13 @@ fn main() -> Result<(), slint::PlatformError> {
                         if std::env::var("REA_DEMO_BATCH").is_ok() {
                             open_batch_confirm(&ui, &st, &rules_ui);
                         }
+                        // 调试用：REA_DEMO_BUSY=1 模拟批量队列运行中的界面状态（仅界面验收，不启动任何安装）
+                        if std::env::var("REA_DEMO_BUSY").is_ok() {
+                            ui.set_busy(true);
+                            ui.set_queue_running(true);
+                            ui.set_busy_text("（1/2）FFmpeg：正在执行安装（可能需要管理员授权）…".into());
+                            ui.set_status_text("（1/2）FFmpeg：正在执行安装（可能需要管理员授权）…".into());
+                        }
                     }
                     if std::env::var("REA_DEMO_EXPORT").is_ok() {
                         let root_x = resolve_root();
