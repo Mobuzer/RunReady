@@ -55,6 +55,14 @@ export struct CacheRow {
     source: string,
 }
 
+export struct CustomRow {
+    id: string,
+    title: string,
+    detail: string,
+    status: string,
+    tone: int,
+}
+
 // ───────────── 基础组件（黑白极简） ─────────────
 
 component MButton inherits Rectangle {
@@ -169,6 +177,43 @@ component FilterChip inherits Rectangle {
         color: active ? #ffffff : #333333;
         horizontal-alignment: center;
         vertical-alignment: center;
+    }
+}
+
+component MInput inherits Rectangle {
+    in-out property <string> text;
+    in property <string> hint;
+    callback submitted();
+    height: 36px;
+    horizontal-stretch: 1;
+    border-radius: 8px;
+    background: #ffffff;
+    border-width: 1px;
+    border-color: ti.has-focus ? #111111 : #dcdcdc;
+    animate border-color { duration: 100ms; }
+    Text {
+        text: root.hint;
+        x: 13px;
+        y: 0px;
+        width: parent.width - 26px;
+        height: parent.height;
+        font-size: 13px;
+        color: #a8a8a8;
+        vertical-alignment: center;
+        overflow: elide;
+        visible: root.text == "";
+    }
+    ti := TextInput {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 24px;
+        height: parent.height;
+        vertical-alignment: center;
+        font-size: 13px;
+        color: #111111;
+        single-line: true;
+        text <=> root.text;
+        accepted => { root.submitted(); }
     }
 }
 
@@ -427,6 +472,15 @@ export component MainWindow inherits Window {
     in-out property <string> confirm-note;
     in-out property <string> confirm-btn-label: "确认下载并安装";
     in-out property <bool> confirm-batch: false;
+    // 自定义检测项
+    in-out property <bool> custom-open: false;
+    in-out property <[CustomRow]> custom-rows;
+    in-out property <string> custom-name;
+    in-out property <string> custom-target;
+    in-out property <int> custom-kind: 0;
+    in-out property <string> custom-msg;
+    in-out property <string> custom-placeholder: "例如：D:\\Tools\\app.exe（或只填 app.exe 从 PATH 查找）";
+    in-out property <string> custom-btn-label: "自定义检测项";
 
     callback scan-clicked();
     callback open-cat(int);
@@ -451,6 +505,11 @@ export component MainWindow inherits Window {
     callback clear-selection();
     callback open-batch-confirm();
     callback cancel-queue();
+    callback open-custom();
+    callback close-custom();
+    callback add-custom();
+    callback remove-custom(string);
+    callback set-custom-kind(int);
 
     VerticalLayout {
         // 顶部栏
@@ -594,6 +653,7 @@ export component MainWindow inherits Window {
                     Text { text: root.cat-desc; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
+                MButton { visible: root.current-cat == 7; label: root.custom-btn-label; btn-w: 150px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-custom(); } }
                 Text { text: root.cat-count-text; font-size: 12px; color: #7a7a7a; vertical-alignment: center; }
             }
             HorizontalLayout {
@@ -858,6 +918,7 @@ export component MainWindow inherits Window {
                         MButton { label: "打开缓存目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-cache-dir(); } }
                         MButton { label: "打开日志目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-log-dir(); } }
                         MButton { label: "导出报告"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.export-report(); } }
+                        MButton { label: root.custom-btn-label; btn-w: 150px; btn-h: 34px; small: true; clicked => { root.open-custom(); } }
                     }
                 }
             }
@@ -946,6 +1007,110 @@ export component MainWindow inherits Window {
                             MButton { label: "复制检测信息"; btn-w: 124px; clicked => { root.copy-info(root.detail-idx); } }
                             Rectangle { horizontal-stretch: 1; }
                             MButton { label: "关闭"; btn-w: 80px; clicked => { root.close-detail(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 自定义检测项弹窗 ──
+    if root.custom-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #66000000;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 660px;
+                    height: 560px;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #dcdcdc;
+                    VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 20px;
+                        padding-bottom: 18px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "自定义检测项"; font-size: 18px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            MButton { label: "关闭"; btn-w: 72px; btn-h: 30px; small: true; clicked => { root.close-custom(); } }
+                        }
+                        Text { text: "手动添加要检测的 exe / 目录 / 服务名，仅保存在本机 data\\custom_items.json；只读检测，不提供自动安装，不启停服务、不改启动类型。"; font-size: 12px; color: #666666; wrap: word-wrap; }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        Text { text: "已有自定义条目"; font-size: 13px; font-weight: 700; color: #111111; }
+                        if root.custom-rows.length == 0 : Rectangle {
+                            height: 64px;
+                            border-radius: 10px;
+                            background: #fafafa;
+                            border-width: 1px;
+                            border-color: #eeeeee;
+                            Text { text: "还没有自定义检测项，在下方添加一条"; font-size: 12px; color: #999999; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        if root.custom-rows.length > 0 : ScrollView {
+                            height: 150px;
+                            width: 100%;
+                            VerticalLayout {
+                                spacing: 6px;
+                                padding-right: 6px;
+                                alignment: start;
+                                for r in root.custom-rows : Rectangle {
+                                    height: 44px;
+                                    border-radius: 8px;
+                                    border-width: 1px;
+                                    border-color: #e6e6e6;
+                                    background: #ffffff;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 8px;
+                                        spacing: 8px;
+                                        VerticalLayout {
+                                            alignment: center;
+                                            spacing: 1px;
+                                            horizontal-stretch: 1;
+                                            Text { text: r.title; font-size: 13px; font-weight: 600; color: #111111; overflow: elide; }
+                                            Text { text: r.detail; font-size: 11px; color: #8a8a8a; overflow: elide; }
+                                        }
+                                        StatusTag { label: r.status; tone: r.tone; tag-w: 56px; }
+                                        MButton { label: "删除"; btn-w: 56px; btn-h: 28px; small: true; clicked => { root.remove-custom(r.id); } }
+                                    }
+                                }
+                            }
+                        }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        Text { text: "新增一条"; font-size: 13px; font-weight: 700; color: #111111; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "名称"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            MInput { text <=> root.custom-name; hint: "例如：我的工具"; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "类型"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            FilterChip { label: "exe 文件"; btn-w: 84px; active: root.custom-kind == 0; clicked => { root.set-custom-kind(0); } }
+                            FilterChip { label: "目录"; btn-w: 64px; active: root.custom-kind == 1; clicked => { root.set-custom-kind(1); } }
+                            FilterChip { label: "Windows 服务"; btn-w: 108px; active: root.custom-kind == 2; clicked => { root.set-custom-kind(2); } }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: "目标"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            MInput { text <=> root.custom-target; hint: root.custom-placeholder; submitted => { root.add-custom(); } }
+                        }
+                        Text { text: root.custom-msg; font-size: 12px; color: #555555; wrap: word-wrap; visible: root.custom-msg != ""; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle { horizontal-stretch: 1; }
+                            MButton { label: "取消"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.close-custom(); } }
+                            MButton { label: "添加检测项"; primary: true; btn-w: 110px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.add-custom(); } }
                         }
                     }
                 }

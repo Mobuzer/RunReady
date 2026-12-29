@@ -3,6 +3,7 @@
 
 slint::include_modules!();
 
+mod custom;
 mod install;
 mod model;
 mod offline;
@@ -188,6 +189,62 @@ fn cache_rows(root: &Path) -> Vec<CacheRow> {
     out
 }
 
+/// 全量扫描：内置七大类 + 用户自定义检测项（大类 7，只读）
+fn scan_with_custom(root: &Path) -> Vec<Item> {
+    let mut items = scan::scan_all();
+    items.extend(custom::items(root));
+    items
+}
+
+fn custom_rows(root: &Path) -> Vec<CustomRow> {
+    custom::load(root)
+        .iter()
+        .map(|e| {
+            let it = custom::probe(e);
+            CustomRow {
+                id: e.id.clone().into(),
+                title: e.name.clone().into(),
+                detail: custom::describe(e).into(),
+                status: it.status.label().into(),
+                tone: it.status.tone(),
+            }
+        })
+        .collect()
+}
+
+fn refresh_custom_ui(ui: &MainWindow, root: &Path) {
+    let n = custom_rows(root).len();
+    ui.set_custom_btn_label(if n > 0 { format!("自定义检测项（{}）", n) } else { "自定义检测项".to_string() }.into());
+    ui.set_custom_rows(ModelRc::new(VecModel::from(custom_rows(root))));
+}
+
+fn custom_placeholder(kind: i32) -> &'static str {
+    match kind {
+        1 => "例如：D:\\MyTools（完整目录路径）",
+        2 => "例如：MySQL80（Windows 服务名，仅只读查看）",
+        _ => "例如：D:\\Tools\\app.exe（或只填 app.exe 从 PATH 查找）",
+    }
+}
+
+/// 自定义条目增删后：重新合并条目、刷新界面并写扫描缓存
+fn apply_custom_change(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules, root: &Path) {
+    let items = {
+        let mut s = state.lock().unwrap();
+        let mut items = s.items.clone();
+        items.retain(|i| !i.id.starts_with("custom:"));
+        items.extend(custom::items(root));
+        s.items = items.clone();
+        items
+    };
+    let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+    save_scan_cache(root, &now, &items);
+    ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&items))));
+    ui.set_summary_line(summary_line(&items).into());
+    ui.set_last_scan_text(format!("上次扫描：{}", now).into());
+    refresh_rows(ui, state, rules);
+    refresh_custom_ui(ui, root);
+}
+
 fn summary_line(items: &[Item]) -> String {
     let installed = items.iter().filter(|i| i.status == Status::Installed).count();
     let missing = items.iter().filter(|i| i.status == Status::Missing).count();
@@ -365,6 +422,9 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
         }
     }
     push("条目 ID", item.id.clone());
+    if item.id.starts_with("custom:") {
+        push("说明", "用户自定义的只读检测项，配置仅保存在本机 data\\custom_items.json；不提供自动安装，不启停服务，不修改任何内容。".into());
+    }
 
     ui.set_detail_idx(idx as i32);
     ui.set_d_title(item.name.clone().into());
@@ -558,7 +618,7 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
             let _ = ui_weak.upgrade_in_event_loop(|ui| {
                 ui.set_busy_text("正在重新检测复验…".into());
             });
-            let scanned = scan::scan_all();
+            let scanned = scan_with_custom(&root);
             let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
             save_scan_cache(&root, &now, &scanned);
             let after = scanned.iter().find(|i| i.id == *id).map(|i| i.status);
@@ -679,6 +739,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root))));
     let cache_mb = util::dir_size_mb(&install::downloads_dir(&root));
     ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", cache_mb).into());
+    refresh_custom_ui(&ui, &root);
 
     // 上一次扫描缓存：先展示，再后台刷新
     if let Some((time, items)) = load_scan_cache(&root) {
@@ -709,7 +770,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             std::thread::spawn(move || {
                 let t0 = Instant::now();
-                let items = scan::scan_all();
+                let items = scan_with_custom(&root);
                 let secs = t0.elapsed().as_secs_f32();
                 let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
                 save_scan_cache(&root, &now, &items);
@@ -731,7 +792,38 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_scan_btn_text("重新扫描".into());
                     ui.set_status_text(format!("扫描完成，用时 {:.1} 秒（只读，未修改系统）", secs).into());
                     refresh_rows(&ui, &st, &rules_ui);
-                    // 调试用：REA_DEMO_SELECT=id1,id2 扫描完成后自动勾选这些条目（批量安装界面验收用）
+                    // 调试用：REA_DEMO_CUSTOM_ADD=名称|exe/dir/service|目标 扫描完成后自动添加一条自定义检测项
+                    if let Ok(v) = std::env::var("REA_DEMO_CUSTOM_ADD") {
+                        let parts: Vec<&str> = v.split('|').collect();
+                        if parts.len() >= 3 {
+                            let root_c = resolve_root();
+                            match custom::add(&root_c, parts[0], parts[1], parts[2]) {
+                                Ok(e) => {
+                                    log_line(&root_c, &format!("[custom] 调试添加 {}（{}）目标={}", e.name, e.kind, e.target));
+                                    let mut merged = items.clone();
+                                    merged.extend(custom::items(&root_c));
+                                    {
+                                        let mut s = st.lock().unwrap();
+                                        s.items = merged.clone();
+                                    }
+                                    save_scan_cache(&root_c, &now2, &merged);
+                                    ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&merged))));
+                                    ui.set_summary_line(summary_line(&merged).into());
+                                    refresh_rows(&ui, &st, &rules_ui);
+                                    refresh_custom_ui(&ui, &root_c);
+                                }
+                                Err(err) => {
+                                    ui.set_custom_msg(err.into());
+                                }
+                            }
+                        }
+                    }
+                    // 调试用：REA_DEMO_CUSTOM=1 扫描完成后直接打开「自定义检测项」弹窗（界面验收用）
+                    if std::env::var("REA_DEMO_CUSTOM").is_ok() {
+                        let root_c = resolve_root();
+                        refresh_custom_ui(&ui, &root_c);
+                        ui.set_custom_open(true);
+                    }
                     if let Ok(v) = std::env::var("REA_DEMO_SELECT") {
                         {
                             let mut s = st.lock().unwrap();
@@ -960,6 +1052,108 @@ fn main() -> Result<(), slint::PlatformError> {
             if ui.get_busy() {
                 state.lock().unwrap().cancel = true;
                 ui.set_status_text("已请求取消：当前这一项结束后，不再安装剩余项".into());
+            }
+        });
+    }
+
+    // 回调：打开自定义检测项弹窗
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        ui.on_open_custom(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            let kind = ui.get_custom_kind();
+            ui.set_custom_placeholder(custom_placeholder(kind).into());
+            ui.set_custom_name("".into());
+            ui.set_custom_target("".into());
+            ui.set_custom_msg("".into());
+            refresh_custom_ui(&ui, &root);
+            ui.set_custom_open(true);
+        });
+    }
+
+    // 回调：关闭自定义检测项弹窗
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_close_custom(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_custom_open(false);
+            }
+        });
+    }
+
+    // 回调：切换自定义类型（0 exe / 1 目录 / 2 服务）
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_set_custom_kind(move |k| {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_custom_kind(k);
+                ui.set_custom_placeholder(custom_placeholder(k).into());
+                ui.set_custom_msg("".into());
+            }
+        });
+    }
+
+    // 回调：添加自定义检测项
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        let root = root.clone();
+        ui.on_add_custom(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_custom_msg("正在扫描或安装，请稍后再添加".into());
+                return;
+            }
+            let name = ui.get_custom_name().to_string();
+            let target = ui.get_custom_target().to_string();
+            let kind = match ui.get_custom_kind() {
+                1 => "dir",
+                2 => "service",
+                _ => "exe",
+            };
+            match custom::add(&root, &name, kind, &target) {
+                Ok(e) => {
+                    log_line(&root, &format!("[custom] 添加 {}（{}）目标={}", e.name, e.kind, e.target));
+                    apply_custom_change(&ui, &state, &rules, &root);
+                    ui.set_custom_name("".into());
+                    ui.set_custom_target("".into());
+                    ui.set_custom_msg(format!("已添加并完成检测：{}（{}）", e.name, custom::describe(&e)).into());
+                    ui.set_status_text(format!("已添加自定义检测项：{}（仅本机保存，只读检测）", e.name).into());
+                }
+                Err(err) => {
+                    ui.set_custom_msg(err.into());
+                }
+            }
+        });
+    }
+
+    // 回调：删除自定义检测项
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        let root = root.clone();
+        ui.on_remove_custom(move |id| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            let id = id.to_string();
+            match custom::remove(&root, &id) {
+                Ok(()) => {
+                    log_line(&root, &format!("[custom] 删除 {}", id));
+                    apply_custom_change(&ui, &state, &rules, &root);
+                    ui.set_custom_msg("已删除该自定义检测项".into());
+                    ui.set_status_text("已删除自定义检测项（只移除了本机配置，不动系统任何内容）".into());
+                }
+                Err(err) => {
+                    ui.set_custom_msg(err.into());
+                }
             }
         });
     }
