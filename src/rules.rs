@@ -55,6 +55,19 @@ pub struct ComponentRule {
     /// 界面展示的安装来源说明
     #[serde(default)]
     pub source_note: String,
+    /// 常见程度分层：common（常用推荐）/ optional（按需）/ specific（仅特定软件/硬件需要）
+    #[serde(default)]
+    pub tier: String,
+}
+
+impl ComponentRule {
+    pub fn tier_key(&self) -> &str {
+        match self.tier.as_str() {
+            "common" => "common",
+            "specific" => "specific",
+            _ => "optional",
+        }
+    }
 }
 
 impl Rules {

@@ -1,7 +1,7 @@
 {
   "schema": 1,
-  "rules_version": "1.0.0",
-  "updated": "2026-12-29",
+  "rules_version": "1.0.1",
+  "updated": "2026-12-30",
   "allowed_domains": [
     "microsoft.com",
     "download.microsoft.com",
@@ -18,6 +18,7 @@
   ],
   "components": {
     "vc2015_x64": {
+      "tier": "common",
       "name": "Visual C++ 2015–2022 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
@@ -33,6 +34,7 @@
       "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）"
     },
     "vc2015_x86": {
+      "tier": "common",
       "name": "Visual C++ 2015–2022 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
@@ -48,6 +50,7 @@
       "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）"
     },
     "vc2013_x64": {
+      "tier": "optional",
       "name": "Visual C++ 2013 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -60,6 +63,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x64.exe）"
     },
     "vc2013_x86": {
+      "tier": "optional",
       "name": "Visual C++ 2013 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -72,6 +76,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x86.exe）"
     },
     "vc2012_x64": {
+      "tier": "optional",
       "name": "Visual C++ 2012 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -84,6 +89,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x64.exe）"
     },
     "vc2012_x86": {
+      "tier": "optional",
       "name": "Visual C++ 2012 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -96,6 +102,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x86.exe）"
     },
     "vc2010_x64": {
+      "tier": "optional",
       "name": "Visual C++ 2010 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -108,6 +115,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x64.exe）"
     },
     "vc2010_x86": {
+      "tier": "optional",
       "name": "Visual C++ 2010 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -120,6 +128,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x86.exe）"
     },
     "vc2008_x64": {
+      "tier": "specific",
       "name": "Visual C++ 2008 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -132,6 +141,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x64.exe）"
     },
     "vc2008_x86": {
+      "tier": "specific",
       "name": "Visual C++ 2008 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -144,6 +154,7 @@
       "source_note": "微软官方文档页（手动下载 vcredist_x86.exe）"
     },
     "vc2005_x64": {
+      "tier": "specific",
       "name": "Visual C++ 2005 运行库（x64）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -156,6 +167,7 @@
       "source_note": "微软官方文档页（手动下载）"
     },
     "vc2005_x86": {
+      "tier": "specific",
       "name": "Visual C++ 2005 运行库（x86）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -168,6 +180,7 @@
       "source_note": "微软官方文档页（手动下载）"
     },
     "vb6_runtime": {
+      "tier": "specific",
       "name": "Visual Basic 6 运行库（msvbvm60.dll）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -179,6 +192,7 @@
       "source_note": "只读检测，不提供自动安装"
     },
     "mscomctl_ocx": {
+      "tier": "specific",
       "name": "旧 COM 组件（MSCOMCTL.OCX / MSINET.OCX）",
       "publisher": "",
       "kind": "guide",
@@ -191,6 +205,7 @@
     },
 
     "netfx35": {
+      "tier": "optional",
       "name": ".NET Framework 3.5（含 2.0 / 3.0）",
       "publisher": "Microsoft Corporation",
       "kind": "dism",
@@ -205,6 +220,7 @@
       "source_note": "系统可选功能（DISM /Online /Enable-Feature /FeatureName:NetFx3）"
     },
     "netfx48": {
+      "tier": "common",
       "name": ".NET Framework 4.8 / 4.8.1",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -217,6 +233,7 @@
       "source_note": "微软官方下载页"
     },
     "dotnet8_desktop": {
+      "tier": "common",
       "name": ".NET 8 Desktop Runtime（x64）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
@@ -232,6 +249,7 @@
       "source_note": "微软官方 aka.ms 直链"
     },
     "dotnet8_aspnet": {
+      "tier": "optional",
       "name": ".NET 8 ASP.NET Core Runtime（x64）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/aspnetcore-runtime-win-x64.exe",
@@ -247,6 +265,7 @@
       "source_note": "微软官方 aka.ms 直链"
     },
     "dotnet9_desktop": {
+      "tier": "optional",
       "name": ".NET 9 Desktop Runtime（x64）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe",
@@ -262,6 +281,7 @@
       "source_note": "微软官方 aka.ms 直链"
     },
     "dotnet6_desktop": {
+      "tier": "optional",
       "name": ".NET 6 Desktop Runtime（x64）",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/6.0/windowsdesktop-runtime-win-x64.exe",
@@ -277,6 +297,7 @@
       "source_note": "微软官方 aka.ms 直链"
     },
     "java_jre": {
+      "tier": "optional",
       "name": "Java 运行环境（JRE / JDK）",
       "publisher": "",
       "kind": "guide",
@@ -288,6 +309,7 @@
       "source_note": "官方页面引导（Adoptium / Oracle）"
     },
     "python3": {
+      "tier": "optional",
       "name": "Python 3（系统级 / 用户级）",
       "publisher": "Python Software Foundation",
       "url": "https://www.python.org/ftp/python/3.13.0/python-3.13.0-amd64.exe",
@@ -303,6 +325,7 @@
       "source_note": "python.org 官方安装包（用户级）"
     },
     "nodejs": {
+      "tier": "optional",
       "name": "Node.js LTS",
       "publisher": "OpenJS Foundation",
       "kind": "winget",
@@ -319,6 +342,7 @@
     },
 
     "webview2": {
+      "tier": "common",
       "name": "Microsoft Edge WebView2 Runtime",
       "publisher": "Microsoft Corporation",
       "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
@@ -334,6 +358,7 @@
       "source_note": "微软官方 fwlink 直链（Evergreen Standalone Installer x64）"
     },
     "winappsdk": {
+      "tier": "optional",
       "name": "Windows App SDK Runtime",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -346,6 +371,7 @@
       "source_note": "微软官方文档页引导"
     },
     "qt_runtime": {
+      "tier": "specific",
       "name": "Qt 运行库（随软件自带）",
       "publisher": "",
       "kind": "guide",
@@ -356,6 +382,7 @@
       "source_note": "只读说明"
     },
     "electron_runtime": {
+      "tier": "specific",
       "name": "Electron / CEF / Tauri 内核（随软件自带）",
       "publisher": "",
       "kind": "guide",
@@ -366,6 +393,7 @@
     },
 
     "dx9": {
+      "tier": "common",
       "name": "DirectX 9.0c End-User Runtime（d3dx9 系列）",
       "publisher": "Microsoft Corporation",
       "url": "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D8E-9543-8E28A4E18C4C/dxwebsetup.exe",
@@ -381,6 +409,7 @@
       "source_note": "微软官方 download.microsoft.com 直链（dxwebsetup 在线安装器）"
     },
     "dx12": {
+      "tier": "common",
       "name": "DirectX 12 / DXGI（系统自带）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -390,6 +419,7 @@
       "source_note": "只读检测"
     },
     "xna40": {
+      "tier": "optional",
       "name": "XNA Framework 4.0",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -402,6 +432,7 @@
       "source_note": "微软官方下载页引导"
     },
     "openal": {
+      "tier": "optional",
       "name": "OpenAL 运行时",
       "publisher": "",
       "kind": "guide",
@@ -413,6 +444,7 @@
       "source_note": "官方页面引导"
     },
     "gpu_driver": {
+      "tier": "specific",
       "name": "显卡驱动",
       "publisher": "",
       "kind": "guide",
@@ -422,6 +454,7 @@
       "source_note": "只读检测"
     },
     "cuda_toolkit": {
+      "tier": "specific",
       "name": "NVIDIA CUDA Toolkit",
       "publisher": "",
       "kind": "guide",
@@ -431,6 +464,7 @@
       "source_note": "只读检测，官方入口：developer.nvidia.com/cuda-toolkit-archive"
     },
     "cudnn": {
+      "tier": "specific",
       "name": "NVIDIA cuDNN",
       "publisher": "",
       "kind": "guide",
@@ -440,6 +474,7 @@
       "source_note": "只读检测，官方入口：developer.nvidia.com/cudnn"
     },
     "gstreamer": {
+      "tier": "specific",
       "name": "GStreamer 运行时",
       "publisher": "",
       "kind": "guide",
@@ -451,6 +486,7 @@
       "source_note": "官方页面引导"
     },
     "media_feature_pack": {
+      "tier": "specific",
       "name": "Windows N 版媒体功能包",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -463,6 +499,7 @@
     },
 
     "sql_express": {
+      "tier": "specific",
       "name": "SQL Server Express / 本地实例",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -474,6 +511,7 @@
       "source_note": "微软官方页面引导"
     },
     "localdb": {
+      "tier": "specific",
       "name": "SQL Server Express LocalDB",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -485,6 +523,7 @@
       "source_note": "微软官方页面引导"
     },
     "ace_oledb": {
+      "tier": "specific",
       "name": "Microsoft Access Database Engine（ACE / ODBC）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -496,6 +535,7 @@
       "source_note": "微软官方下载页引导"
     },
     "office": {
+      "tier": "specific",
       "name": "Microsoft Office（Word / Excel COM）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -505,6 +545,7 @@
       "source_note": "只读检测"
     },
     "wps": {
+      "tier": "specific",
       "name": "WPS Office（COM）",
       "publisher": "",
       "kind": "guide",
@@ -514,6 +555,7 @@
       "source_note": "只读检测"
     },
     "mysql_client": {
+      "tier": "specific",
       "name": "MySQL 客户端库",
       "publisher": "",
       "kind": "guide",
@@ -523,6 +565,7 @@
       "source_note": "只读检测"
     },
     "pg_client": {
+      "tier": "specific",
       "name": "PostgreSQL 客户端库",
       "publisher": "",
       "kind": "guide",
@@ -533,6 +576,7 @@
     },
 
     "usb_serial": {
+      "tier": "specific",
       "name": "USB 串口驱动（CH340 / CP210x / FTDI）",
       "publisher": "",
       "kind": "guide",
@@ -542,6 +586,7 @@
       "source_note": "只读检测（驱动红线：永不自动安装）"
     },
     "npcap": {
+      "tier": "specific",
       "name": "Npcap（抓包驱动）",
       "publisher": "",
       "kind": "guide",
@@ -551,6 +596,7 @@
       "source_note": "只读检测，官方入口：npcap.com"
     },
     "windivert": {
+      "tier": "specific",
       "name": "WinDivert 驱动",
       "publisher": "",
       "kind": "guide",
@@ -560,6 +606,7 @@
       "source_note": "只读检测，官方入口：reqrypt.org/windivert.html"
     },
     "vigembus": {
+      "tier": "specific",
       "name": "ViGEmBus 虚拟手柄驱动",
       "publisher": "",
       "kind": "guide",
@@ -569,6 +616,7 @@
       "source_note": "只读检测，官方入口：github.com/nefarius/ViGEmBus"
     },
     "bluetooth": {
+      "tier": "specific",
       "name": "蓝牙支持（BTHPORT）",
       "publisher": "",
       "kind": "guide",
@@ -578,6 +626,7 @@
       "source_note": "只读检测"
     },
     "printers": {
+      "tier": "specific",
       "name": "打印机 / 打印队列",
       "publisher": "",
       "kind": "guide",
@@ -587,6 +636,7 @@
       "source_note": "只读检测"
     },
     "unknown_devices": {
+      "tier": "specific",
       "name": "设备管理器异常设备",
       "publisher": "",
       "kind": "guide",
@@ -597,6 +647,7 @@
     },
 
     "git": {
+      "tier": "optional",
       "name": "Git for Windows",
       "publisher": "OpenJS Foundation",
       "kind": "winget",
@@ -611,6 +662,7 @@
       "source_note": "官方 winget 源（Git.Git）"
     },
     "7zip": {
+      "tier": "optional",
       "name": "7-Zip",
       "publisher": "Igor Pavlov",
       "kind": "winget",
@@ -625,6 +677,7 @@
       "source_note": "官方 winget 源（7zip.7zip）"
     },
     "ffmpeg": {
+      "tier": "optional",
       "name": "FFmpeg",
       "publisher": "",
       "kind": "winget",
@@ -639,6 +692,7 @@
       "source_note": "官方 winget 源（Gyan.FFmpeg）"
     },
     "imagemagick": {
+      "tier": "optional",
       "name": "ImageMagick",
       "publisher": "ImageMagick Studio LLC",
       "kind": "winget",
@@ -653,6 +707,7 @@
       "source_note": "官方 winget 源（ImageMagick.ImageMagick）"
     },
     "curl": {
+      "tier": "specific",
       "name": "curl（系统自带）",
       "publisher": "Microsoft Corporation",
       "kind": "guide",
@@ -662,6 +717,7 @@
       "source_note": "只读检测"
     },
     "db_services": {
+      "tier": "specific",
       "name": "数据库相关后台服务（只读）",
       "publisher": "",
       "kind": "guide",

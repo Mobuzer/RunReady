@@ -406,3 +406,213 @@ pub fn url_host(url: &str) -> Option<String> {
     let host = rest.split('/').next()?;
     Some(host.split('@').next().unwrap_or(host).split(':').next().unwrap_or(host).to_lowercase())
 }
+
+/// 已安装软件（软件诊断用：从本机注册表读取，只读）
+#[derive(Clone, Debug)]
+pub struct InstalledApp {
+    pub name: String,
+    pub version: String,
+    pub publisher: String,
+    pub path: String,
+}
+
+fn expand_env_simple(s: &str) -> String {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(a) = rest.find('%') {
+        out.push_str(&rest[..a]);
+        let after = &rest[a + 1..];
+        if let Some(b) = after.find('%') {
+            let var = &after[..b];
+            if let Ok(v) = std::env::var(var) {
+                out.push_str(&v);
+            } else {
+                out.push('%');
+                out.push_str(var);
+                out.push('%');
+            }
+            rest = &after[b + 1..];
+        } else {
+            out.push_str(&rest[a..]);
+            rest = "";
+            break;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn exe_name_ok(stem_lower: &str) -> bool {
+    const BAD: [&str; 18] = [
+        "unins", "uninstall", "setup", "update", "updater", "upgrade", "crash", "helper", "report", "repair", "install",
+        "installer", "elevate", "cleanup", "telemetry", "benchmark", "vc_redist", "vcredist",
+    ];
+    !BAD.iter().any(|b| stem_lower.contains(b))
+}
+
+fn norm_name(s: &str) -> String {
+    s.chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_lowercase()).collect()
+}
+
+fn find_exe_in_location(loc: &str, app_name: &str) -> Option<PathBuf> {
+    let dir = Path::new(loc);
+    if !dir.is_dir() {
+        return None;
+    }
+    let target = norm_name(app_name);
+    let mut best: Option<(i64, PathBuf)> = None;
+    for e in walkdir::WalkDir::new(dir).max_depth(3).into_iter().flatten() {
+        if !e.file_type().is_file() {
+            continue;
+        }
+        let p = e.path();
+        let ext = p.extension().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        if ext != "exe" {
+            continue;
+        }
+        let stem = p.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+        if stem.is_empty() || !exe_name_ok(&stem) {
+            continue;
+        }
+        let nstem = norm_name(&stem);
+        let mut score = 0i64;
+        if !target.is_empty() {
+            if nstem == target {
+                score += 200_000;
+            } else if nstem.len() >= 3 && (target.contains(&nstem) || nstem.contains(&target)) {
+                score += 80_000;
+            }
+        }
+        let depth = e.depth() as i64;
+        score -= depth * 3000;
+        // 主程序通常体积较大
+        let size = e.metadata().map(|m| m.len()).unwrap_or(0) as i64;
+        score += (size / 4096).min(20_000);
+        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+            best = Some((score, p.to_path_buf()));
+        }
+    }
+    best.map(|(_, p)| p)
+}
+
+/// 列出本机已安装软件（从卸载注册表读取），尽量定位到可分析的主程序 exe
+pub fn list_installed_apps() -> Vec<InstalledApp> {
+    let sources = [
+        (hklm(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (hklm(), "SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+        (hkcu(), "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall"),
+    ];
+    let mut out: Vec<InstalledApp> = Vec::new();
+    let mut seen_paths: Vec<String> = Vec::new();
+    let mut seen_names: Vec<String> = Vec::new();
+    for (root, base) in sources {
+        for n in subkeys(&root, base) {
+            let p = format!("{}\\{}", base, n);
+            let name = get_str(&root, &p, "DisplayName").unwrap_or_default().trim().to_string();
+            if name.is_empty() {
+                continue;
+            }
+            if get_u32(&root, &p, "SystemComponent").unwrap_or(0) == 1 {
+                continue;
+            }
+            if !get_str(&root, &p, "ParentKeyName").unwrap_or_default().is_empty() {
+                continue;
+            }
+            let lower_name = name.to_lowercase();
+            if lower_name.starts_with("update for") || lower_name.starts_with("security update") || lower_name.contains("hotfix") {
+                continue;
+            }
+            let version = get_str(&root, &p, "DisplayVersion").unwrap_or_default().trim().to_string();
+            let publisher = get_str(&root, &p, "Publisher").unwrap_or_default().trim().to_string();
+            // 1) 优先用 DisplayIcon 指向的 exe
+            let mut exe: Option<PathBuf> = None;
+            let mut icon_note = String::new();
+            if let Some(di) = get_str(&root, &p, "DisplayIcon") {
+                let raw = expand_env_simple(di.trim().trim_matches('"'));
+                let part = raw.split(',').next().unwrap_or("").trim().trim_matches('"').to_string();
+                icon_note = part.clone();
+                let pp = PathBuf::from(&part);
+                if part.to_lowercase().ends_with(".exe") && pp.is_file() {
+                    exe = Some(pp);
+                }
+            }
+            // 2) 否则从 InstallLocation 里找主程序 exe
+            if exe.is_none() {
+                if let Some(loc) = get_str(&root, &p, "InstallLocation") {
+                    let loc = expand_env_simple(loc.trim().trim_matches('"'));
+                    if !loc.is_empty() {
+                        exe = find_exe_in_location(&loc, &name);
+                    }
+                }
+            }
+            // 3) 再退一步：DisplayIcon 指向的是目录时，在目录里找
+            if exe.is_none() && !icon_note.is_empty() {
+                let ip = PathBuf::from(&icon_note);
+                if let Some(dir) = ip.parent() {
+                    if dir.is_dir() {
+                        exe = find_exe_in_location(&dir.to_string_lossy(), &name);
+                    }
+                }
+            }
+            // 4) 再看卸载程序所在目录（例如 7-Zip 这类没有 DisplayIcon/InstallLocation 的条目）
+            if exe.is_none() {
+                let un = get_str(&root, &p, "UninstallString").unwrap_or_default();
+                let un = expand_env_simple(un.trim().trim_matches('"'));
+                let first = if un.starts_with('"') {
+                    un.trim_start_matches('"').split('"').next().unwrap_or("").to_string()
+                } else {
+                    un.split_whitespace().next().unwrap_or("").to_string()
+                };
+                let pp = PathBuf::from(&first);
+                if pp.is_file() {
+                    if let Some(dir) = pp.parent() {
+                        exe = find_exe_in_location(&dir.to_string_lossy(), &name);
+                    }
+                }
+            }
+            // 5) 最后按软件名首个词在 Program Files / Program Files (x86) 里找同名目录
+            if exe.is_none() {
+                let token = name.split_whitespace().next().unwrap_or("");
+                let ntok = norm_name(token);
+                if ntok.len() >= 2 {
+                    let bases = [program_files(), program_files_x86()];
+                    'outer: for base in bases {
+                        if let Ok(rd) = std::fs::read_dir(&base) {
+                            for e in rd.flatten() {
+                                if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+                                    continue;
+                                }
+                                let dname = e.file_name().to_string_lossy().to_string();
+                                let nd = norm_name(&dname);
+                                if nd == ntok || (ntok.len() >= 4 && (nd.contains(&ntok) || ntok.contains(&nd))) {
+                                    if let Some(x) = find_exe_in_location(&e.path().to_string_lossy(), &name) {
+                                        exe = Some(x);
+                                        break 'outer;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let Some(exe) = exe else { continue };
+            let path = exe.to_string_lossy().to_string();
+            let path_key = path.to_lowercase();
+            if seen_paths.contains(&path_key) {
+                continue;
+            }
+            let name_key = norm_name(&name);
+            if !name_key.is_empty() && seen_names.contains(&name_key) {
+                continue;
+            }
+            seen_paths.push(path_key);
+            if !name_key.is_empty() {
+                seen_names.push(name_key);
+            }
+            out.push(InstalledApp { name, version, publisher, path });
+        }
+    }
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.truncate(160);
+    out
+}

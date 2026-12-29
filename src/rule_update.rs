@@ -414,6 +414,9 @@ fn validate_rules(new: &Rules, current: &Rules) -> Result<(), String> {
         if !matches!(kind, "exe" | "msi" | "dism" | "winget" | "guide") {
             return Err(format!("组件 {} 的安装方式非法：{}", id, r.kind));
         }
+        if !matches!(r.tier.trim(), "" | "common" | "optional" | "specific") {
+            return Err(format!("组件 {} 的常见程度分层非法：{}（仅允许 common / optional / specific）", id, r.tier));
+        }
         if READONLY_REDLINE_IDS.contains(&id.as_str()) && kind != "guide" {
             return Err(format!(
                 "组件 {} 属于驱动/硬件或办公数据库只读红线，不允许通过规则更新变成可自动安装",
@@ -511,6 +514,9 @@ fn rule_field_diff(old: &ComponentRule, new: &ComponentRule) -> Vec<String> {
     }
     if old.source_note != new.source_note {
         d.push("来源说明".into());
+    }
+    if old.tier != new.tier {
+        d.push("常见程度分层".into());
     }
     d
 }

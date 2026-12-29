@@ -310,7 +310,102 @@ fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item]) {
     ui.set_diag_summary(res.summary.clone().into());
     ui.set_diag_advice(res.top_advice.clone().into());
     ui.set_diag_rows(ModelRc::new(VecModel::from(rows)));
+    // 「这个软件需要什么」：按导入表映射到的组件去重，并对照当前扫描状态
+    let mut needs: Vec<DiagNeed> = Vec::new();
+    let mut seen_ids: Vec<String> = Vec::new();
+    let rules_tmp = Rules::embedded();
+    for imp in &res.imports {
+        if imp.item_id.is_empty() || seen_ids.contains(&imp.item_id) {
+            continue;
+        }
+        seen_ids.push(imp.item_id.clone());
+        if let Some(it) = items.iter().find(|i| i.id == imp.item_id) {
+            let note = match it.status {
+                Status::Installed => {
+                    if it.version.is_empty() { "本机已安装".to_string() } else { format!("本机已安装（版本 {}）", it.version) }
+                }
+                Status::Missing => "本机缺失：该软件依赖它，建议补装".to_string(),
+                Status::Outdated => {
+                    if it.version.is_empty() { "本机版本较旧，可更新".to_string() } else { format!("本机版本 {}，可更新", it.version) }
+                }
+                Status::Unknown => "只读/说明类条目，无法自动判断，请看组件详情".to_string(),
+            };
+            let tk = tier_key_for(&rules_tmp, &it.id);
+            let tier_note = match tier_short(tk) {
+                "常用" => "常用推荐",
+                "特定" => "仅特定软件需要",
+                _ => "按需",
+            };
+            let note = format!("{} · {}", note, tier_note);
+            needs.push(DiagNeed {
+                name: it.name.clone().into(),
+                status: it.status.label().into(),
+                tone: it.status.tone(),
+                note: note.into(),
+                item_id: it.id.clone().into(),
+                can_open: true,
+            });
+        } else {
+            needs.push(DiagNeed {
+                name: imp.item_id.clone().into(),
+                status: "未扫描".into(),
+                tone: 2,
+                note: "当前列表里没有该组件状态，重新扫描后查看".into(),
+                item_id: imp.item_id.clone().into(),
+                can_open: false,
+            });
+        }
+    }
+    if res.managed {
+        needs.push(DiagNeed {
+            name: "对应版本的 .NET Desktop Runtime".into(),
+            status: "看程序要求".into(),
+            tone: 2,
+            note: "这是 .NET 托管程序（框架依赖型）：需装对应主版本的 .NET Desktop Runtime；自带运行时（self-contained）则看 exe 同目录".into(),
+            item_id: "".into(),
+            can_open: false,
+        });
+    }
+    ui.set_diag_needs(ModelRc::new(VecModel::from(needs)));
     ui.set_diag_has_result(true);
+}
+
+/// 已安装软件弹窗：按搜索词筛选并写入列表
+fn fill_diag_apps(ui: &MainWindow, apps: &[util::InstalledApp], query: &str) {
+    let q = query.trim().to_lowercase();
+    let rows: Vec<AppRow> = apps
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| {
+            q.is_empty()
+                || a.name.to_lowercase().contains(&q)
+                || a.publisher.to_lowercase().contains(&q)
+                || a.path.to_lowercase().contains(&q)
+        })
+        .take(200)
+        .map(|(i, a)| {
+            let mut meta_parts: Vec<String> = Vec::new();
+            if !a.publisher.is_empty() {
+                meta_parts.push(a.publisher.clone());
+            }
+            if !a.version.is_empty() {
+                meta_parts.push(format!("v{}", a.version));
+            }
+            let meta = if meta_parts.is_empty() { "—".to_string() } else { meta_parts.join(" · ") };
+            AppRow { idx: i as i32, name: a.name.clone().into(), meta: meta.into(), path: a.path.clone().into() }
+        })
+        .collect();
+    let n = rows.len();
+    let total = apps.len();
+    ui.set_diag_app_rows(ModelRc::new(VecModel::from(rows)));
+    let msg = if total == 0 {
+        "没有从本机已安装软件里找到可分析的主程序 exe；可以改用「选择 exe 分析」直接选".to_string()
+    } else if n == 0 {
+        format!("没有匹配「{}」的软件（共读取到 {} 个可分析软件）", query.trim(), total)
+    } else {
+        format!("匹配 {} 个 / 共 {} 个可分析软件 · 点一项开始分析", n, total)
+    };
+    ui.set_diag_app_msg(msg.into());
 }
 
 /// 把安装过程中的进度文案归类为队列阶段标签
@@ -474,15 +569,19 @@ fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &s
     items
         .iter()
         .enumerate()
-        .filter(|(_, i)| i.category == cat)
+        .filter(|(_, i)| cat == 0 || i.category == cat)
         .filter(|(_, i)| match filter {
             1 => i.status == Status::Missing,
             2 => i.status == Status::Installed,
             3 => i.status == Status::Unknown,
             4 => i.status == Status::Outdated,
+            5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
             _ => true,
         })
-        .map(|(idx, i)| ItemRow {
+        .map(|(idx, i)| {
+            let tk = tier_key_for(rules, &i.id);
+            let tier = tier_short(tk);
+            ItemRow {
             idx: idx as i32,
             name: i.name.clone().into(),
             arch: i.arch.clone().into(),
@@ -496,11 +595,103 @@ fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &s
             level: i.level.label().into(),
             level_w: text_w(i.level.label(), 11.0) + 16,
             level_tone: i.level.tone(),
+            tier: tier.into(),
+            tier_w: text_w(tier, 11.0) + 16,
+            tier_tone: tier_tone(tk),
             action: i.action.clone().into(),
             checkable: is_selectable(i, rules),
             checked: selected.contains(&i.id),
+            }
         })
         .collect()
+}
+
+fn tier_key_for<'a>(rules: &'a Rules, id: &str) -> &'a str {
+    rules.get(id).map(|r| r.tier_key()).unwrap_or("optional")
+}
+
+fn tier_short(key: &str) -> &'static str {
+    match key {
+        "common" => "常用",
+        "specific" => "特定",
+        _ => "按需",
+    }
+}
+
+fn tier_tone(key: &str) -> i32 {
+    match key {
+        "common" => 0,
+        "specific" => 1,
+        _ => 2,
+    }
+}
+
+fn tier_full(key: &str) -> &'static str {
+    match key {
+        "common" => "常用推荐：大多数电脑容易缺失，建议优先补齐，不必等报错",
+        "specific" => "仅特定软件或硬件需要：一般不用装，等对应软件或设备提示缺失再补",
+        _ => "按需：看具体软件或使用场景再装，不用全装",
+    }
+}
+
+/// 首页全局概览：把七大类扫描结果汇总成「需要什么」
+fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
+    if items.is_empty() {
+        ui.set_has_scan(false);
+        ui.set_home_need_title("".into());
+        ui.set_home_need_common("".into());
+        ui.set_home_need_other("".into());
+        ui.set_home_need_all_btn("查看全部缺失".into());
+        ui.set_home_need_common_btn("只看常用缺失".into());
+        return;
+    }
+    let installed = items.iter().filter(|i| i.status == Status::Installed).count();
+    let missing = items.iter().filter(|i| i.status == Status::Missing).count();
+    let outdated = items.iter().filter(|i| i.status == Status::Outdated).count();
+    let unknown = items.iter().filter(|i| i.status == Status::Unknown).count();
+    let common_pending: Vec<&Item> = items
+        .iter()
+        .filter(|i| tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated))
+        .collect();
+    let optional_pending = items
+        .iter()
+        .filter(|i| tier_key_for(rules, &i.id) == "optional" && matches!(i.status, Status::Missing | Status::Outdated))
+        .count();
+    let specific_pending = items
+        .iter()
+        .filter(|i| tier_key_for(rules, &i.id) == "specific" && matches!(i.status, Status::Missing | Status::Outdated))
+        .count();
+    let common_total = items.iter().filter(|i| tier_key_for(rules, &i.id) == "common").count();
+    let cm = common_pending.len();
+    let common_line = if cm == 0 {
+        format!("常用推荐（{} 项）都已安装或正常，没有待补项", common_total)
+    } else {
+        let names: Vec<String> = common_pending.iter().take(3).map(|i| i.name.clone()).collect();
+        let more = if cm > 3 { format!(" 等 {} 项", cm) } else { String::new() };
+        format!("{}：{}{}", if cm > 6 { "常用推荐待补较多" } else { "常用推荐待补" }, names.join("、"), more)
+    };
+    ui.set_has_scan(true);
+    ui.set_home_need_title(
+        format!(
+            "共 {} 项 · 缺失 {} · 可更新 {} · 已装 {} · 未知 {}",
+            items.len(),
+            missing,
+            outdated,
+            installed,
+            unknown
+        )
+        .into(),
+    );
+    ui.set_home_need_common(common_line.into());
+    ui.set_home_need_other(
+        format!(
+            "按需待补 {} 项 · 仅特定软件需要 {} 项 · 未知 {} 项（只读）。全部按官方清单按需下载，不是全网运行库合集",
+            optional_pending, specific_pending, unknown
+        )
+        .into(),
+    );
+    ui.set_home_need_all_btn(if missing > 0 { format!("查看全部缺失（{}）", missing) } else { "查看全部组件".to_string() }.into());
+    ui.set_home_need_common_btn(if cm > 0 { format!("只看常用缺失（{}）", cm) } else { "常用推荐已齐".to_string() }.into());
 }
 
 /// 清理失效勾选并刷新底部批量操作条的文案
@@ -526,6 +717,8 @@ fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_cat_count_text(format!("当前显示 {} 项", count).into());
     sync_sel_ui(ui, state, rules);
+    let items_now = state.lock().unwrap().items.clone();
+    refresh_home_needs(ui, &items_now, rules);
 }
 
 fn detail_url(item: &Item, rules: &Rules) -> String {
@@ -551,6 +744,7 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
     push("架构", item.arch.clone());
     push("版本", item.version.clone());
     push("处置级别", format!("{} · {}", item.level.label(), item.level.risk()));
+    push("常见程度", tier_full(tier_key_for(rules, &item.id)).to_string());
     push("检测依据", item.basis.clone());
     push("安装位置", item.path.clone());
     push("建议操作", item.action.clone());
@@ -960,6 +1154,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     let ui = MainWindow::new()?;
     let state: Arc<Mutex<ScanState>> = Arc::new(Mutex::new(ScanState::default()));
+    let diag_apps: Arc<Mutex<Vec<util::InstalledApp>>> = Arc::new(Mutex::new(Vec::new()));
+    ui.set_diag_app_msg("正在读取本机已安装软件…".into());
 
     ui.set_rules_version(rules.rules_version.clone().into());
     ui.set_rules_info(rule_info_text(&rules).into());
@@ -983,6 +1179,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&items))));
         ui.set_last_scan_text(format!("上次扫描：{}（显示缓存，正在后台刷新）", time).into());
         ui.set_summary_line(summary_line(&items).into());
+        refresh_home_needs(&ui, &items, &rules);
         state.lock().unwrap().items = items;
     }
 
@@ -992,11 +1189,13 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let root = root.clone();
         let rules_scan = rules.clone();
+        let diag_apps_scan = diag_apps.clone();
         move || {
             let ui_weak = ui_weak.clone();
             let state = state.clone();
             let root = root.clone();
             let rules_scan = rules_scan.clone();
+            let diag_apps_scan = diag_apps_scan.clone();
             if let Some(ui) = ui_weak.upgrade() {
                 if ui.get_scanning() {
                     return;
@@ -1017,6 +1216,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 let st = state.clone();
                 let now2 = now.clone();
                 let rules_ui = rules_scan.clone();
+                let diag_apps_ui = diag_apps_scan.clone();
                 let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                     {
                         let mut s = st.lock().unwrap();
@@ -1071,6 +1271,27 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             Err(e) => {
                                 ui.set_diag_msg(e.into());
+                            }
+                        }
+                    }
+                    // 调试用环境变量：REA_DEMO_DIAG_APPS=<关键词> 扫描完成后打开已安装软件弹窗并预填搜索
+                    if let Ok(kw) = std::env::var("REA_DEMO_DIAG_APPS") {
+                        let apps = util::list_installed_apps();
+                        *diag_apps_ui.lock().unwrap() = apps.clone();
+                        let kw = kw.trim().to_string();
+                        ui.set_diag_app_query(kw.clone().into());
+                        fill_diag_apps(&ui, &apps, &kw);
+                        ui.set_diag_app_open(true);
+                    }
+                    // 调试用环境变量：REA_DEMO_DIAG_APP=<关键词> 扫描完成后直接分析第一个匹配的已安装软件
+                    if let Ok(kw) = std::env::var("REA_DEMO_DIAG_APP") {
+                        let apps = util::list_installed_apps();
+                        let kw = kw.trim().to_lowercase();
+                        if let Some(a) = apps.iter().find(|a| a.name.to_lowercase().contains(&kw)) {
+                            if let Ok(r) = diag::analyze(Path::new(&a.path)) {
+                                let items_now = st.lock().unwrap().items.clone();
+                                apply_diag_result(&ui, &r, &items_now);
+                                *diag_apps_ui.lock().unwrap() = apps;
                             }
                         }
                     }
@@ -1192,6 +1413,59 @@ fn main() -> Result<(), slint::PlatformError> {
             let Some(ui) = ui_weak.upgrade() else { return };
             state.lock().unwrap().filter = f;
             ui.set_filter(f);
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：首页「查看全部缺失」→ 全局分类视图
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_open_all_missing(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            let (has_missing, has_items) = {
+                let s = state.lock().unwrap();
+                (s.items.iter().any(|i| i.status == Status::Missing), !s.items.is_empty())
+            };
+            let filter = if has_missing { 1 } else if has_items { 0 } else { 1 };
+            {
+                let mut s = state.lock().unwrap();
+                s.current_cat = 0;
+                s.filter = filter;
+            }
+            ui.set_current_cat(0);
+            ui.set_filter(filter);
+            ui.set_cat_title(if filter == 1 { "全部缺失项（跨七大类）".into() } else { "全部组件（跨七大类）".to_string().into() });
+            ui.set_cat_desc("全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签".into());
+            ui.set_page(1);
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：首页「只看常用缺失」→ 全局分类视图 · 常用优先
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_open_common_missing(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            {
+                let mut s = state.lock().unwrap();
+                s.current_cat = 0;
+                s.filter = 5;
+            }
+            ui.set_current_cat(0);
+            ui.set_filter(5);
+            ui.set_cat_title("常用推荐 · 待补项（跨七大类）".into());
+            ui.set_cat_desc("只列出常用推荐档位里缺失或可更新的项；这类组件大多数电脑都需要，建议优先补齐".into());
+            ui.set_page(1);
             refresh_rows(&ui, &state, &rules);
         });
     }
@@ -1658,6 +1932,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             ui.set_busy(true);
+            ui.set_diag_app_open(false);
             ui.set_busy_text("请选择要诊断的程序…".into());
             ui.set_diag_msg("请选择要诊断的程序…".into());
             ui.set_status_text("软件诊断：请选择要分析的 exe / dll…".into());
@@ -1702,6 +1977,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_diag_advice("".into());
                 ui.set_diag_msg("".into());
                 ui.set_diag_rows(ModelRc::new(VecModel::from(Vec::<DiagRow>::new())));
+                ui.set_diag_needs(ModelRc::new(VecModel::from(Vec::<DiagNeed>::new())));
                 ui.set_status_text("已清空软件诊断结果".into());
             }
         });
@@ -1723,6 +1999,100 @@ fn main() -> Result<(), slint::PlatformError> {
             } else {
                 ui.set_status_text("当前扫描结果里没有这个组件条目，请先重新扫描".into());
             }
+        });
+    }
+
+    // 回调：打开「已安装软件选择」弹窗
+    {
+        let ui_weak = ui.as_weak();
+        let diag_apps = diag_apps.clone();
+        ui.on_open_diag_apps(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_status_text("有任务在执行，请稍候再选软件".into());
+                return;
+            }
+            ui.set_diag_app_query("".into());
+            ui.set_diag_app_msg("正在读取本机已安装软件…".into());
+            ui.set_diag_app_rows(ModelRc::new(VecModel::from(Vec::<AppRow>::new())));
+            ui.set_diag_app_open(true);
+            let ui_weak = ui_weak.clone();
+            let diag_apps = diag_apps.clone();
+            std::thread::spawn(move || {
+                let apps = util::list_installed_apps();
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    *diag_apps.lock().unwrap() = apps.clone();
+                    fill_diag_apps(&ui, &apps, &ui.get_diag_app_query());
+                    log_line(&resolve_root(), &format!("[diag] 读取已安装软件 {} 个", apps.len()));
+                });
+            });
+        });
+    }
+
+    // 回调：关闭「已安装软件选择」弹窗
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_close_diag_apps(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_diag_app_open(false);
+            }
+        });
+    }
+
+    // 回调：已安装软件弹窗搜索框变化
+    {
+        let ui_weak = ui.as_weak();
+        let diag_apps = diag_apps.clone();
+        ui.on_diag_app_query_changed(move |q| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let apps = diag_apps.lock().unwrap().clone();
+            fill_diag_apps(&ui, &apps, &q);
+        });
+    }
+
+    // 回调：从已安装软件里选一项 → 分析它的主程序 exe
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let diag_apps = diag_apps.clone();
+        ui.on_pick_installed_app(move |idx| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_status_text("有任务在执行，请稍候再诊断".into());
+                return;
+            }
+            let picked = diag_apps.lock().unwrap().get(idx.max(0) as usize).cloned();
+            let Some(app) = picked else {
+                ui.set_diag_app_msg("没有找到这个软件，请重新打开列表".into());
+                return;
+            };
+            ui.set_diag_app_open(false);
+            ui.set_busy(true);
+            ui.set_busy_text(format!("正在分析 {} 的依赖…", app.name).into());
+            ui.set_diag_msg(format!("正在分析：{}（{}）…", app.name, app.path).into());
+            ui.set_status_text(format!("软件诊断：正在分析 {}…", app.name).into());
+            let ui_weak = ui_weak.clone();
+            let st = state.clone();
+            std::thread::spawn(move || {
+                let res = diag::analyze(Path::new(&app.path));
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    match res {
+                        Ok(r) => {
+                            let items = st.lock().unwrap().items.clone();
+                            apply_diag_result(&ui, &r, &items);
+                            log_line(&resolve_root(), &format!("[diag] 已安装软件分析 {}（{}）：{}", app.name, r.path, r.summary));
+                            ui.set_diag_msg("".into());
+                            ui.set_status_text(format!("软件诊断完成：{} — {}", app.name, r.summary).into());
+                        }
+                        Err(e) => {
+                            ui.set_diag_msg(e.clone().into());
+                            ui.set_status_text(format!("软件诊断：{}", e).into());
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -2008,11 +2378,22 @@ fn main() -> Result<(), slint::PlatformError> {
         if let Ok(n) = p.trim().parse::<i32>() {
             if n == 1 {
                 let cat = std::env::var("REA_START_CAT").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(1);
-                state.lock().unwrap().current_cat = cat;
-                let c = cat_def(cat);
+                let filter = std::env::var("REA_START_FILTER").ok().and_then(|v| v.trim().parse::<i32>().ok()).unwrap_or(0);
+                {
+                    let mut s = state.lock().unwrap();
+                    s.current_cat = cat;
+                    s.filter = filter;
+                }
+                ui.set_filter(filter);
                 ui.set_current_cat(cat);
-                ui.set_cat_title(c.name.into());
-                ui.set_cat_desc(c.desc.into());
+                if cat == 0 {
+                    ui.set_cat_title(if filter == 5 { "常用推荐 · 待补项（跨七大类）".into() } else if filter == 1 { "全部缺失项（跨七大类）".into() } else { "全部组件（跨七大类）".to_string().into() });
+                    ui.set_cat_desc("全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签".into());
+                } else {
+                    let c = cat_def(cat);
+                    ui.set_cat_title(c.name.into());
+                    ui.set_cat_desc(c.desc.into());
+                }
                 ui.set_page(1);
             } else if n >= 2 {
                 ui.set_page(n);
@@ -2135,4 +2516,68 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::run_event_loop()?;
     log_line(&root, "程序退出");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_item(id: &str, cat: i32, status: Status, level: Level) -> Item {
+        Item {
+            id: id.to_string(),
+            category: cat,
+            name: id.to_string(),
+            arch: "x64".to_string(),
+            version: String::new(),
+            status,
+            basis: String::new(),
+            path: String::new(),
+            level,
+            action: String::new(),
+        }
+    }
+
+    #[test]
+    fn rules_tier_distribution() {
+        let r = Rules::embedded();
+        let mut common = 0;
+        let mut optional = 0;
+        let mut specific = 0;
+        for c in r.components.values() {
+            match c.tier_key() {
+                "common" => common += 1,
+                "specific" => specific += 1,
+                _ => optional += 1,
+            }
+        }
+        assert_eq!(r.components.len(), 56);
+        assert_eq!(common, 7);
+        assert_eq!(optional, 20);
+        assert_eq!(specific, 29);
+        assert_eq!(r.rules_version, "1.0.1");
+    }
+
+    #[test]
+    fn build_rows_global_and_tier_filters() {
+        let r = Rules::embedded();
+        let items = vec![
+            test_item("vc2015_x64", 1, Status::Missing, Level::A),
+            test_item("vc2013_x64", 1, Status::Missing, Level::B),
+            test_item("vb6_runtime", 1, Status::Outdated, Level::B),
+            test_item("netfx48", 2, Status::Installed, Level::A),
+        ];
+        let sel = std::collections::HashSet::new();
+        let all = build_rows(&items, &r, 0, 0, &sel);
+        assert_eq!(all.len(), 4, "全局分类应显示所有分类");
+        assert_eq!(all[0].tier.as_str(), "常用");
+        assert_eq!(all[1].tier.as_str(), "按需");
+        assert_eq!(all[2].tier.as_str(), "特定");
+        let missing = build_rows(&items, &r, 0, 1, &sel);
+        assert_eq!(missing.len(), 2);
+        let common_pending = build_rows(&items, &r, 0, 5, &sel);
+        assert_eq!(common_pending.len(), 1);
+        assert_eq!(common_pending[0].name.as_str(), "vc2015_x64");
+        let cat2 = build_rows(&items, &r, 2, 0, &sel);
+        assert_eq!(cat2.len(), 1);
+    }
 }

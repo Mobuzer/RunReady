@@ -33,6 +33,9 @@ export struct ItemRow {
     action: string,
     checkable: bool,
     checked: bool,
+    tier: string,
+    tier-w: int,
+    tier-tone: int,
 }
 
 export struct FieldRow {
@@ -78,6 +81,22 @@ export struct DiagRow {
     advice: string,
     item-id: string,
     can-open: bool,
+}
+
+export struct DiagNeed {
+    name: string,
+    status: string,
+    tone: int,
+    note: string,
+    item-id: string,
+    can-open: bool,
+}
+
+export struct AppRow {
+    idx: int,
+    name: string,
+    meta: string,
+    path: string,
 }
 
 // ───────────── 基础组件（黑白极简） ─────────────
@@ -201,6 +220,7 @@ component MInput inherits Rectangle {
     in-out property <string> text;
     in property <string> hint;
     callback submitted();
+    callback changed(string);
     height: 36px;
     horizontal-stretch: 1;
     border-radius: 8px;
@@ -231,6 +251,7 @@ component MInput inherits Rectangle {
         single-line: true;
         text <=> root.text;
         accepted => { root.submitted(); }
+        edited => { root.changed(root.text); }
     }
 }
 
@@ -392,6 +413,7 @@ component ItemCardView inherits Rectangle {
                 }
                 ArchTag { label: root.item.arch; tag-w: root.item.arch-w * 1px; }
                 LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: root.item.level-w * 1px; }
+                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: root.item.tier-w * 1px; }
             }
             Text {
                 text: root.item.basis;
@@ -470,6 +492,13 @@ export component MainWindow inherits Window {
     in-out property <int> filter: 0;
     in-out property <string> last-scan-text;
     in-out property <string> summary-line;
+    // 全局扫描概览：需要关注什么
+    in-out property <bool> has-scan: false;
+    in-out property <string> home-need-title;
+    in-out property <string> home-need-common;
+    in-out property <string> home-need-other;
+    in-out property <string> home-need-all-btn: "查看全部缺失";
+    in-out property <string> home-need-common-btn: "只看常用缺失";
     in-out property <string> scan-btn-text: "重新扫描";
     in-out property <bool> scanning: false;
     in-out property <bool> busy: false;
@@ -536,6 +565,11 @@ export component MainWindow inherits Window {
     in-out property <string> diag-advice;
     in-out property <string> diag-msg;
     in-out property <[DiagRow]> diag-rows;
+    in-out property <[DiagNeed]> diag-needs;
+    in-out property <bool> diag-app-open: false;
+    in-out property <string> diag-app-query;
+    in-out property <string> diag-app-msg;
+    in-out property <[AppRow]> diag-app-rows;
 
     // 规则库独立更新（v1.1）
     in-out property <string> rules-info;
@@ -579,6 +613,12 @@ export component MainWindow inherits Window {
     callback pick-diag();
     callback clear-diag();
     callback diag-open-item(string);
+    callback open-diag-apps();
+    callback close-diag-apps();
+    callback diag-app-query-changed(string);
+    callback pick-installed-app(int);
+    callback open-all-missing();
+    callback open-common-missing();
     callback pick-rule-update();
     callback apply-rule-update();
     callback cancel-rule-update();
@@ -667,6 +707,31 @@ export component MainWindow inherits Window {
                         small: true;
                         clicked => { root.cancel-queue(); }
                     }
+                }
+            }
+
+            if root.has-scan : Rectangle {
+                height: 104px;
+                border-radius: 10px;
+                background: #fafafa;
+                border-width: 1px;
+                border-color: #eeeeee;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        height: 28px;
+                        spacing: 10px;
+                        Text { text: "全局扫描 · 需要什么"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                        Text { text: root.home-need-title; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        MButton { label: root.home-need-common-btn; btn-w: 112px; btn-h: 26px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-common-missing(); } }
+                        MButton { label: root.home-need-all-btn; primary: true; btn-w: 112px; btn-h: 26px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-all-missing(); } }
+                    }
+                    Text { text: root.home-need-common; font-size: 12px; color: #222222; overflow: elide; }
+                    Text { text: root.home-need-other; font-size: 11px; color: #8a8a8a; overflow: elide; }
                 }
             }
 
@@ -768,12 +833,14 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 MButton { visible: root.current-cat == 7; label: root.custom-btn-label; btn-w: 150px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-custom(); } }
+                if root.current-cat == 0 : MButton { label: "只看常用缺失"; btn-w: 112px; btn-h: 30px; small: true; clicked => { root.set-filter(5); } }
                 Text { text: root.cat-count-text; font-size: 12px; color: #7a7a7a; vertical-alignment: center; }
             }
             HorizontalLayout {
                 spacing: 8px;
                 FilterChip { label: "全部"; btn-w: 60px; active: root.filter == 0; clicked => { root.set-filter(0); } }
                 FilterChip { label: "缺失"; btn-w: 60px; active: root.filter == 1; clicked => { root.set-filter(1); } }
+                if root.current-cat == 0 : FilterChip { label: "常用优先"; btn-w: 84px; active: root.filter == 5; clicked => { root.set-filter(5); } }
                 FilterChip { label: "可更新"; btn-w: 72px; active: root.filter == 4; clicked => { root.set-filter(4); } }
                 FilterChip { label: "已安装"; btn-w: 72px; active: root.filter == 2; clicked => { root.set-filter(2); } }
                 FilterChip { label: "未知"; btn-w: 60px; active: root.filter == 3; clicked => { root.set-filter(3); } }
@@ -981,7 +1048,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: "设置与信息"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "v1.1 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: "v1.2 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -1006,7 +1073,7 @@ export component MainWindow inherits Window {
                             spacing: 6px;
                             Text { text: "本机与规则库"; font-size: 14px; font-weight: 700; color: #111111; }
                             KVRow { k: "操作系统"; v: root.sys-info; }
-                            KVRow { k: "程序版本"; v: "v1.1（绿色便携）"; }
+                            KVRow { k: "程序版本"; v: "v1.2（绿色便携）"; }
                             KVRow { k: "规则库"; v: root.rules-version; }
                             KVRow { k: "数据目录"; v: root.data-dir; }
                             KVRow { k: "下载缓存"; v: root.cache-size-text; }
@@ -1148,10 +1215,11 @@ export component MainWindow inherits Window {
                 MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
+                    horizontal-stretch: 1;
                     Text { text: "软件诊断"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "选一个打不开的 exe（或直接拖进窗口）：只读分析位数与依赖 DLL，找出可能缺少的运行库并定位到对应组件（不运行该程序、不联网、不上传）"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: "选一个打不开的软件，或从已安装软件里选，也可以把 exe / dll 拖进窗口；只读分析依赖，不运行、不联网、不上传"; font-size: 12px; color: #8a8a8a; overflow: elide; }
                 }
-                Rectangle { horizontal-stretch: 1; }
+                if root.diag-has-result : MButton { label: "已安装软件"; btn-w: 100px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
                 if root.diag-has-result : MButton { label: "重新选择 exe"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
             }
             if !root.diag-has-result : Rectangle {
@@ -1173,8 +1241,10 @@ export component MainWindow inherits Window {
                     Rectangle { height: 8px; }
                     HorizontalLayout {
                         alignment: center;
+                        spacing: 10px;
                         width: 100%;
                         MButton { label: "选择 exe 分析"; primary: true; btn-w: 150px; btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
+                        MButton { label: "从已安装软件选择"; btn-w: 160px; btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
                     }
                     Text { text: root.diag-msg; font-size: 12px; color: #666666; horizontal-alignment: center; }
                 }
@@ -1207,6 +1277,30 @@ export component MainWindow inherits Window {
                             Rectangle { height: 1px; background: #eeeeee; }
                             Text { text: root.diag-summary; font-size: 13px; font-weight: 600; color: #111111; }
                             Text { text: root.diag-advice; font-size: 12px; color: #555555; wrap: word-wrap; }
+                        }
+                    }
+                    // 这个软件需要什么（按导入表映射到七大类组件，并对照本机扫描状态）
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #fafafa;
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 14px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 7px;
+                            Text { text: "这个软件需要什么"; font-size: 14px; font-weight: 700; color: #111111; }
+                            if root.diag-needs.length == 0 : Text { text: "没有从导入表识别到七大类运行库依赖；它可能自带运行库或只用 Windows 系统组件。若程序是 .NET / WebView2 / Electron 等，建议再按程序说明核对对应运行时。"; font-size: 12px; color: #777777; wrap: word-wrap; }
+                            for n in root.diag-needs : HorizontalLayout {
+                                height: 34px;
+                                spacing: 10px;
+                                Text { text: n.name; font-size: 13px; font-weight: 600; color: #111111; width: 250px; vertical-alignment: center; overflow: elide; }
+                                VerticalLayout { alignment: center; StatusTag { label: n.status; tone: n.tone; tag-w: 64px; } }
+                                Text { text: n.note; font-size: 12px; color: #666666; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                                if n.can-open : MButton { label: "查看组件"; btn-w: 84px; btn-h: 26px; small: true; clicked => { root.diag-open-item(n.item-id); } }
+                            }
                         }
                     }
                     Text { text: "依赖明细（未找到 / 位数不符排在最前）"; font-size: 13px; font-weight: 700; color: #111111; }
@@ -1480,6 +1574,83 @@ export component MainWindow inherits Window {
                             Rectangle { horizontal-stretch: 1; }
                             MButton { label: "取消"; btn-w: 88px; clicked => { root.confirm-no(); } }
                             MButton { label: root.confirm-btn-label; primary: true; btn-w: 150px; clicked => { root.confirm-yes(root.confirm-idx); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // ── 选择已安装软件（软件诊断：从本机已安装程序里挑一个看它需要什么）──
+    if root.diag-app-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #66000000;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 760px;
+                    height: 600px;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #dcdcdc;
+                    VerticalLayout {
+                        padding-left: 24px;
+                        padding-right: 24px;
+                        padding-top: 20px;
+                        padding-bottom: 16px;
+                        spacing: 10px;
+                        Text { text: "选择已安装的软件"; font-size: 18px; font-weight: 700; color: #111111; }
+                        Text { text: "从本机注册表读取已安装程序（只读）；选中后会找到它的主程序 exe 分析依赖，不运行该程序、不联网。"; font-size: 12px; color: #777777; wrap: word-wrap; }
+                        MInput { text <=> root.diag-app-query; hint: "按名称筛选，例如：Steam、7-Zip、QQ"; changed(t) => { root.diag-app-query-changed(t); } }
+                        if root.diag-app-rows.length == 0 : Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: root.diag-app-msg; font-size: 13px; color: #888888; horizontal-alignment: center; }
+                            }
+                        }
+                        if root.diag-app-rows.length > 0 : ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                spacing: 6px;
+                                for a in root.diag-app-rows : Rectangle {
+                                    height: 54px;
+                                    border-radius: 9px;
+                                    border-width: 1px;
+                                    border-color: #eaeaea;
+                                    background: #ffffff;
+                                    ta2 := TouchArea {
+                                        mouse-cursor: pointer;
+                                        clicked => { root.pick-installed-app(a.idx); }
+                                    }
+                                    HorizontalLayout {
+                                        padding-left: 14px;
+                                        padding-right: 14px;
+                                        spacing: 10px;
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text { text: a.name; font-size: 14px; font-weight: 600; color: #111111; overflow: elide; }
+                                            Text { text: a.meta; font-size: 11px; color: #777777; overflow: elide; }
+                                        }
+                                        Text { text: a.path; font-size: 11px; color: #8a8a8a; width: 270px; vertical-alignment: center; overflow: elide; }
+                                        Text { text: "分析 →"; font-size: 12px; font-weight: 600; color: #111111; vertical-alignment: center; }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: root.diag-app-msg; font-size: 11px; color: #8a8a8a; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            MButton { label: "关闭"; btn-w: 84px; btn-h: 32px; small: true; clicked => { root.close-diag-apps(); } }
                         }
                     }
                 }

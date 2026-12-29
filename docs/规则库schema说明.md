@@ -1,6 +1,6 @@
 # 规则库 JSON 及 schema 说明
 
-规则库文件：`rules\components.json`（内置副本通过 `include_str!` 编进程序，作为损坏时回退与「恢复内置规则」的来源）。当前版本：`rules_version = 1.0.0`，`updated = 2026-12-29`，共 56 个组件。程序运行时也可通过签名更新包替换它（见第 3 节与 `docs\开发说明.md`）。
+规则库文件：`rules\components.json`（内置副本通过 `include_str!` 编进程序，作为损坏时回退与「恢复内置规则」的来源）。当前版本：`rules_version = 1.0.1`，`updated = 2026-12-30`，共 56 个组件。程序运行时也可通过签名更新包替换它（见第 3 节与 `docs\开发说明.md`）。
 
 ## 1. 顶层结构
 
@@ -33,6 +33,7 @@
 | `who` | 字符串 | 全部 | 适合哪些用户/典型报错场景 |
 | `uninstall` | 字符串 | 全部 | 卸载方式提示 |
 | `source_note` | 字符串 | 全部 | 来源说明（官方直链/官方页面/官方 winget 源等） |
+| `tier` | 字符串 | 全部（可省略） | 常见程度分层：`common` 常用推荐（7 项）/ `optional` 按需（20 项）/ `specific` 仅特定软件或硬件需要（29 项）；省略或未知值按 `optional` 处理。旧版更新包无此字段仍可校验与应用 |
 
 ### 各 kind 的自动安装判定（`Rules::can_auto_install`）
 
@@ -60,13 +61,13 @@
 - 程序内置公钥模数（`src\rule_update.rs::RULE_PUBLIC_MODULUS_HEX`），界面显示公钥指纹 `AE1E-5BF2-7405-2168`（模数 SHA-256 前 8 字节）。
 - 验签通过后还会强制执行以下约束（`validate_rules`）：
   1. `schema == 1`；版本号合法且 ≤ 24 字符；`allowed_domains` 非空 ≤ 40，每个域名必须属于内置官方后缀（`microsoft.com`、`aka.ms`、`adoptium.net`、`nodejs.org`、`python.org`、`git-scm.com`、`7-zip.org`、`ffmpeg.org`、`imagemagick.org` 及其子域）。
-  2. 组件数量 1–1000；`kind` 仅限 exe/msi/dism/winget/guide。
+  2. 组件数量 1–1000；`kind` 仅限 exe/msi/dism/winget/guide；`tier` 只允许为空或 `common` / `optional` / `specific`。
   3. **只读红线**：`gpu_driver`、`cuda_toolkit`、`cudnn`、`usb_serial`、`npcap`、`windivert`、`vigembus`、`bluetooth`、`printers`、`unknown_devices`、`office`、`wps`、`sql_express`、`localdb`、`ace_oledb` 必须保持 `guide`（任何更新都不能把它们改成自动安装）。
   4. `dism` 只允许 `netfx35`。
   5. 新出现的组件 id（不在当前规则与内置规则里）只能以 `guide` 只读条目加入。
   6. `exe`/`msi` 必须有非空 `publisher`，且 `url` 通过新规则自身的 https + 白名单校验。
   7. `sha256` 为空或 64 位 hex；`winget_id` 非空且字符受限；`silent_args` ≤ 20 条、每条非空 ≤ 200 字符且不含 NUL/换行；至少保留 1 个可自动安装条目。
-- 变更预览会逐字段比较：名称、安装方式、下载地址、winget 包 ID、静默参数、签名发布者、SHA-256、管理员权限、需重启、预估大小、官方页面、说明、适用人群、卸载方式、来源说明，以及白名单增删。
+- 变更预览会逐字段比较：名称、安装方式、下载地址、winget 包 ID、静默参数、签名发布者、SHA-256、管理员权限、需重启、预估大小、官方页面、说明、适用人群、卸载方式、来源说明、常见程度分层，以及白名单增删。
 - 应用前自动备份旧规则到 `data\rules-backups\components-<旧版本>-<YYYYMMDD-HHMMSS>.json`，以 `.tmp` 原子替换 `rules\components.json`，写 `data\rules-last-update.json`；重启后生效。
 
 ### 生成更新包
