@@ -2,8 +2,10 @@
 //! - 独立消息线程创建隐藏窗口并注册托盘图标，不阻塞 Slint 界面线程；
 //! - 左键双击托盘图标：显示并还原主窗口；右键：弹出「显示主窗口 / 退出程序」菜单；
 //! - 关闭主窗口时隐藏到托盘并弹一次气泡提示；右键菜单「退出程序」才真正结束进程。
-//! - 监听 TaskbarCreated：资源管理器重启后自动重新添加图标。
+//! - 监听 TaskbarCreated：资源管理器重启后自动重新添加图标；
+//! - 按 Windows 浅色/深色应用主题自动选用内嵌主图标（资源组 1）或反白图标（资源组 2）。
 
+use std::cell::Cell;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -20,7 +22,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, TrackPopupMenu, TranslateMessage, GWLP_USERDATA, IDI_APPLICATION, MF_STRING,
     MSG, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_CLOSE, WM_COMMAND,
     WM_CONTEXTMENU,
-    WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WNDCLASSEXW,
+    WM_DESTROY, WM_LBUTTONDBLCLK, WM_NULL, WM_RBUTTONUP, WM_SETTINGCHANGE, WNDCLASSEXW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{HICON, HMENU};
 
@@ -66,8 +68,35 @@ impl Tray {
 
 struct Ctx {
     tx: Sender<TrayEvent>,
-    icon: HICON,
+    icon: Cell<HICON>,
+    dark: Cell<bool>,
     taskbar_msg: u32,
+}
+
+/// 读取当前用户的应用主题：AppsUseLightTheme = 0 表示深色模式
+fn is_dark_theme() -> bool {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+    RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme"))
+        .map(|value| value == 0)
+        .unwrap_or(false)
+}
+
+/// 浅色主题用主图标组 id=1，深色主题用反白图标组 id=2；缺失时退回系统默认图标
+unsafe fn load_tray_icon(hinst: *mut core::ffi::c_void, dark: bool) -> HICON {
+    let mut icon = std::ptr::null_mut();
+    if dark {
+        icon = LoadIconW(hinst, std::ptr::without_provenance::<u16>(2));
+    }
+    if icon.is_null() {
+        icon = LoadIconW(hinst, std::ptr::without_provenance::<u16>(1));
+    }
+    if icon.is_null() {
+        icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+    }
+    icon
 }
 
 fn to_wide(s: &str) -> Vec<u16> {
@@ -168,7 +197,18 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         return 0;
     }
     if msg == WM_TRAY_NOTIFY_MIN {
-        show_balloon(hwnd, ctx.icon);
+        show_balloon(hwnd, ctx.icon.get());
+        return 0;
+    }
+    if msg == WM_SETTINGCHANGE {
+        let dark = is_dark_theme();
+        if dark != ctx.dark.get() {
+            let icon = load_tray_icon(GetModuleHandleW(std::ptr::null()), dark);
+            ctx.dark.set(dark);
+            ctx.icon.set(icon);
+            let nid = make_nid(hwnd, icon);
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
         return 0;
     }
     if msg == WM_COMMAND {
@@ -185,7 +225,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
         return 0;
     }
     if ctx.taskbar_msg != 0 && msg == ctx.taskbar_msg {
-        add_icon(hwnd, ctx.icon);
+        let dark = is_dark_theme();
+        let icon = load_tray_icon(GetModuleHandleW(std::ptr::null()), dark);
+        ctx.dark.set(dark);
+        ctx.icon.set(icon);
+        add_icon(hwnd, icon);
         return 0;
     }
     match msg {
@@ -245,18 +289,22 @@ pub fn spawn() -> (Tray, Receiver<TrayEvent>) {
                 crate::log_line(&crate::resolve_root(), "[tray] 创建托盘隐藏窗口失败");
                 return;
             }
-            // 优先用 exe 内嵌的程序图标（RT_GROUP_ICON id=1），调试版没有资源则退回系统默认图标
-            let mut icon = LoadIconW(hinst, 1 as *const u16);
-            if icon.is_null() {
-                icon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
-            }
+            // 优先用 exe 内嵌的程序图标（浅色=资源组 1，深色=反白资源组 2），调试版没有资源则退回系统默认图标
+            let dark = is_dark_theme();
+            let icon = load_tray_icon(hinst, dark);
             let taskbar_msg = RegisterWindowMessageW(to_wide("TaskbarCreated").as_ptr());
-            let ctx = Box::new(Ctx { tx, icon, taskbar_msg });
+            let ctx = Box::new(Ctx { tx, icon: Cell::new(icon), dark: Cell::new(dark), taskbar_msg });
             let ctx_ptr = Box::into_raw(ctx);
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx_ptr as isize);
             *slot.lock().unwrap() = hwnd as isize;
             add_icon(hwnd, icon);
-            crate::log_line(&crate::resolve_root(), "[tray] 托盘图标已创建（双击显示主窗口，右键可退出）");
+            crate::log_line(
+                &crate::resolve_root(),
+                &format!(
+                    "[tray] 托盘图标已创建（{}主题，双击显示主窗口，右键可退出）",
+                    if dark { "深色" } else { "浅色" }
+                ),
+            );
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

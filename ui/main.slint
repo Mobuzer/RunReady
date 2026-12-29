@@ -646,16 +646,20 @@ export component MainWindow inherits Window {
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 10px;
-                // 品牌标记：方块拼合
+                // 品牌标记：黑色圆角徽章 + 反白主图标（与程序图标同一图形）
                 Rectangle {
-                    width: 30px;
-                    height: 30px;
-                    border-radius: 7px;
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 8px;
                     background: #111111;
-                    Rectangle { x: 6px; y: 6px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
-                    Rectangle { x: 16px; y: 6px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
-                    Rectangle { x: 6px; y: 16px; width: 8px; height: 8px; border-radius: 2px; background: #ffffff; }
-                    Rectangle { x: 16px; y: 16px; width: 8px; height: 8px; border-radius: 2px; background: #111111; border-width: 1px; border-color: #ffffff; }
+                    Image {
+                        x: 2px;
+                        y: 2px;
+                        width: 30px;
+                        height: 30px;
+                        source: @image-url("../assets/icon-white-64.png");
+                        image-fit: contain;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;

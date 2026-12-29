@@ -13,6 +13,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 - **常见程度分层（v1.2）**：56 项按官方清单分成三档——**常用推荐 7 项**（VC++ 2015–2022 x64/x86、.NET Framework 4.8、.NET 8 Desktop Runtime、WebView2、DirectX 9、DirectX 12）、**按需 20 项**、**仅特定软件/硬件需要 29 项**；列表每行有「常用 / 按需 / 特定」标签，详情有「常见程度」说明，分类页与全局页都有「常用优先 / 只看常用缺失」入口。全部仍是从官方地址按需下载完整官方包，不是全网运行库合集。
 - **首页全局概览（v1.2）**：「全局扫描 · 需要什么」卡片汇总总数/缺失/可更新/已装/未知，直接列出常用推荐待补项、按需待补数、仅特定软件需要数与未知只读数；可一键「查看全部缺失」，没有常用待补时按钮改为「查看常用推荐」进入常用全部列表。七张分类卡片改为 **4 列 × 2 行**，一屏完整显示不再被底栏截断。
 - **顶部全局搜索（v1.5）**：顶栏新增搜索框和「搜索」按钮，支持回车；在任何页面都能跨七大类按关键词找组件，匹配组件名称、ID、分类、检测依据、建议操作、规则说明与适用对象，支持空格分隔多关键词同时命中（如 `framework 4.8`）和常见简称（`VC++` / `VC` / `VCRedist` → Visual C++，`dotnet` / `netfx` → .NET）；搜索结果复用分类列表，可继续按状态筛选或点「全选可装」批量勾选，空结果显示专门提示，点「清除搜索」回到全部组件。
+- **程序图标方案（v1.6）**：黑白极简、透明底无边框——三个拼合圆角模块方块代表各类运行环境集成，右下角粗圆头对勾代表检测/补齐/复验通过；提供标准母版（40px+）与 16–32px 加粗小尺寸母版、深色场景反白版、矢量 SVG、9 尺寸主/反白 ICO 与各尺寸 PNG，以及 1600×1340 方案展示板 `assets\icon-sheet.png`；应用内顶栏左上角改为与主图标同源的黑色圆角徽章 + 反白图形。完整规范与生成/嵌入链路见 `docs\图标设计方案.md`。
 - **界面与报告细节（v1.2 收尾）**：顶部概览卡压缩到 88px；分类页移除重复按钮；「从已安装软件选择」弹窗高度随列表行数自适应；软件诊断「这个软件需要什么」改为现场使用磁盘规则库（应用规则更新后无需重启即可反映）；报告 JSON / HTML / CSV 增加档位字段与 `tier_summary` 档位汇总。
 - **三级处置**：A 级可确认后由程序下载并安装；B 级只给官方入口/引导；C 级只读。大类 6（驱动/硬件）全部只读，**永不自动装驱动**。
 - **首页**：分类卡片 + 汇总条 + 全局概览；**分类详情页**：状态筛选（全部/缺失/可更新/已安装/未知，全局页另有常用优先）与条目列表；**条目详情弹窗**：依据、来源、大小、是否重启、卸载方式、官方页面、常见程度等；**安装确认弹窗**：安装前把来源/校验/风险/是否需要管理员权限/是否重启和完整流程摆清楚。
@@ -25,7 +26,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 - **自定义检测项**：大类 7 页面右上角或设置页点「自定义检测项」，可手动添加要检测的 **exe 文件 / 目录 / Windows 服务名**（名称 + 类型 + 目标），仅保存在本机 `data\custom_items.json`；添加后立刻检测并并入大类 7 列表（C 级只读：exe 显示文件是否存在及版本、目录显示是否存在、服务显示是否注册及启动类型），支持在弹窗里查看列表和删除，不提供自动安装，不启停服务、不改启动类型；最多 50 条，重复类型+目标会被拒绝。
 - **最近操作记录 / 离线缓存 / 设置与信息** 三页；**导出报告**（同时生成同名 `.json` / `.html` / `.csv` 到 `data\reports\`）。
 - **规则库在线检查更新（手动触发）**：设置页「规则库独立更新」新增「规则更新源」输入框（留空 = 未配置；远程必须 `https://`，仅 `127.0.0.1` / `localhost` 允许 http 调试）与「检查规则更新」按钮。点击后带超时与 2MB 上限拉取签名更新包，验签并展示版本/变更预览/指纹，用户点确认才应用（先备份旧规则再原子替换），**不自动检查、不静默应用**。本地导入签名包与在线拉取共用同一套验签、校验与应用逻辑。
-- **系统托盘**：关闭主窗口时隐藏到托盘并弹气泡提示；托盘图标优先使用 exe 内嵌图标；双击左键恢复主窗口，右键菜单提供「显示主窗口 / 退出程序」；资源管理器重启后自动重新添加托盘图标。
+- **系统托盘**：关闭主窗口时隐藏到托盘并弹气泡提示；托盘图标使用 exe 内嵌图标，并按 Windows 浅色/深色应用主题自动切换主图标（黑色）或反白版（白色），主题变化与资源管理器重启后自动刷新；双击左键恢复主窗口，右键菜单提供「显示主窗口 / 退出程序」。
 - **绿色 / 安装双模式**：绿色便携版、NSIS 安装版（按用户安装到 `%LOCALAPPDATA%\RuntimeEnvAssistant`）、WiX MSI 安装版（per-machine 安装到 `Program Files\Runtime Env Assistant`，运行时数据回退到 `%LOCALAPPDATA%\RuntimeEnvAssistant`，不往 Program Files 写数据）。
 - **离线包**：离线缓存页可「导出离线包」（把已缓存的官方安装包复制到选定文件夹，并生成 `manifest.json` 哈希清单）和「导入离线包」（逐项校验条目、官方地址、文件名、大小、SHA-256 与数字签名，通过才写入缓存；被篡改或缺文件的一律拒绝并写日志）。
 - **日志滚动**：`logs\app-YYYYMMDD.log` 启动时自动清理 30 天前的旧日志。
@@ -48,10 +49,10 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 ├─ ui\main.slint    Slint 界面（单文件，黑白极简）
 ├─ rules\components.json   组件与处置规则库（schema 1，rules_version 1.0.2，56 项）
 ├─ installer\windows\       NSIS 脚本（nsis\runtime-env-assistant.nsi）与 WiX MSI 源（msi\Product.wxs）
-├─ assets\icon.ico  程序图标（黑白极简、透明底：拼合模块 + 对勾）
-├─ tools\           make-icon.ps1（生成图标）/ embed-icon.ps1（把图标写进 exe 资源）/ sign-rules.ps1（签规则更新包）
+├─ assets\          图标资产：icon.ico / icon-white.ico（各 9 尺寸）、icon.svg、icon-<size>.png、icon-white-64.png、icon-sheet.png（方案板）
+├─ tools\           make-icon.ps1 / make-icon-sheet.ps1（生成图标与方案板）/ embed-icon.ps1（双组图标写进 exe 资源）/ sign-rules.ps1（签规则更新包）
 ├─ dist\            安装包产物（不入库）：便携 zip / NSIS exe / MSI
-├─ docs\           开发说明 / 用户使用说明 / 测试报告 / 进度记录 / 规则库schema说明
+├─ docs\           开发说明 / 用户使用说明 / 测试报告 / 进度记录 / 图标设计方案 / 规则库schema说明
 ├─ data\            运行数据（scan_cache / history / reports / downloads / last_restore）
 ├─ logs\            运行日志 app-YYYYMMDD.log
 └─ target\          编译产物（不入库）
@@ -68,13 +69,14 @@ cd D:\运行环境集成助手
 cargo build                 # 调试版：target\debug\runtime-env-assistant.exe
 cargo build --release       # 发布版：target\release\runtime-env-assistant.exe
 
-# 把 assets\icon.ico 写进 exe 资源（先确保该 exe 没在运行）
+# 把 assets\icon.ico 与 assets\icon-white.ico 写进 exe 资源（先确保该 exe 没在运行）
 pwsh tools\embed-icon.ps1 -Exe target\release\runtime-env-assistant.exe
-# 重新生成图标（改图形后）
+# 重新生成图标与方案展示板（改图形后）
 pwsh tools\make-icon.ps1
+pwsh tools\make-icon-sheet.ps1
 
 # 测试与构建脚本
-powershell -ExecutionPolicy Bypass -File data\test.ps1          # cargo test（当前 15 项）
+powershell -ExecutionPolicy Bypass -File data\test.ps1          # cargo test（当前 17 项）
 powershell -ExecutionPolicy Bypass -File data\build.ps1 release # release 构建（随后运行 embed-icon.ps1）
 
 # 构建三类安装包：先 release + embed-icon，再运行
