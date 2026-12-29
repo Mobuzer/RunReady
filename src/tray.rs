@@ -118,7 +118,7 @@ unsafe fn make_nid(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY_CALLBACK;
     nid.hIcon = icon;
-    copy_wide(&mut nid.szTip, "运行环境集成助手");
+    copy_wide(&mut nid.szTip, crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
     nid
 }
 
@@ -138,8 +138,14 @@ unsafe fn remove_icon(hwnd: HWND) {
 unsafe fn show_balloon(hwnd: HWND, icon: HICON) {
     let mut nid = make_nid(hwnd, icon);
     nid.uFlags = NIF_INFO;
-    copy_wide(&mut nid.szInfoTitle, "运行环境集成助手");
-    copy_wide(&mut nid.szInfo, "已最小化到系统托盘，双击托盘图标可重新打开；右键图标选择「退出程序」可完全退出。");
+    copy_wide(&mut nid.szInfoTitle, crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
+    copy_wide(
+        &mut nid.szInfo,
+        crate::i18n::tr(
+            "已最小化到系统托盘，双击托盘图标可重新打开；右键图标选择「退出程序」可完全退出。",
+            "Minimized to the system tray. Double-click the tray icon to reopen; right-click and choose \"Exit\" to quit completely.",
+        ),
+    );
     nid.dwInfoFlags = 0x1; // NIIF_INFO
     let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
 }
@@ -149,8 +155,8 @@ unsafe fn show_menu(hwnd: HWND, ctx: &Ctx) {
     if menu.is_null() {
         return;
     }
-    let show = to_wide("显示主窗口");
-    let exit = to_wide("退出程序");
+    let show = to_wide(crate::i18n::tr("显示主窗口", "Show main window"));
+    let exit = to_wide(crate::i18n::tr("退出程序", "Exit"));
     AppendMenuW(menu, MF_STRING, CMD_SHOW as usize, show.as_ptr());
     AppendMenuW(menu, MF_STRING, CMD_EXIT as usize, exit.as_ptr());
     let mut pt = POINT { x: 0, y: 0 };
@@ -255,7 +261,7 @@ pub fn spawn() -> (Tray, Receiver<TrayEvent>) {
         .spawn(move || unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("ReaTrayWindow");
-            let win_title = to_wide("运行环境集成助手");
+            let win_title = to_wide(crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: 0,
@@ -286,7 +292,7 @@ pub fn spawn() -> (Tray, Receiver<TrayEvent>) {
                 std::ptr::null(),
             );
             if hwnd.is_null() {
-                crate::log_line(&crate::resolve_root(), "[tray] 创建托盘隐藏窗口失败");
+                crate::log_line(&crate::resolve_root(), crate::i18n::tr("[tray] 创建托盘隐藏窗口失败", "[tray] Failed to create hidden tray window"));
                 return;
             }
             // 优先用 exe 内嵌的程序图标（浅色=资源组 1，深色=反白资源组 2），调试版没有资源则退回系统默认图标
@@ -298,13 +304,13 @@ pub fn spawn() -> (Tray, Receiver<TrayEvent>) {
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, ctx_ptr as isize);
             *slot.lock().unwrap() = hwnd as isize;
             add_icon(hwnd, icon);
-            crate::log_line(
-                &crate::resolve_root(),
-                &format!(
-                    "[tray] 托盘图标已创建（{}主题，双击显示主窗口，右键可退出）",
-                    if dark { "深色" } else { "浅色" }
-                ),
-            );
+            let theme = if dark { crate::i18n::tr("深色", "dark") } else { crate::i18n::tr("浅色", "light") };
+            let log_msg = if crate::i18n::is_en() {
+                format!("[tray] Tray icon created ({} theme; double-click to show, right-click to exit)", theme)
+            } else {
+                format!("[tray] 托盘图标已创建（{}主题，双击显示主窗口，右键可退出）", theme)
+            };
+            crate::log_line(&crate::resolve_root(), &log_msg);
 
             let mut msg: MSG = std::mem::zeroed();
             while GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {

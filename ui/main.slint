@@ -415,7 +415,7 @@ component ItemCardView inherits Rectangle {
                 }
                 ArchTag { label: root.item.arch; tag-w: 72px; }
                 LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: 48px; }
-                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: 48px; }
+                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: (I18n.en ? 80px : 48px); }
             }
             Text {
                 text: root.item.basis;
@@ -430,7 +430,7 @@ component ItemCardView inherits Rectangle {
             spacing: 6px;
             HorizontalLayout {
                 alignment: end;
-                StatusTag { label: root.item.status; tone: root.item.tone; tag-w: 64px; }
+                StatusTag { label: root.item.status; tone: root.item.tone; tag-w: (I18n.en ? 76px : 64px); }
             }
             Text {
                 text: root.item.version;
@@ -448,7 +448,8 @@ component KVRow inherits Rectangle {
     in property <string> k;
     in property <string> v;
     in property <length> kw: 96px;
-    height: 30px;
+    in property <length> row-h: 30px;
+    height: root.row-h;
     HorizontalLayout {
         spacing: 12px;
         Text {
@@ -467,15 +468,19 @@ component KVRow inherits Rectangle {
             vertical-alignment: center;
             wrap: word-wrap;
             overflow: elide;
-            max-height: 30px;
+            max-height: root.row-h;
         }
     }
 }
 
 // ───────────── 主窗口 ─────────────
 
+export global I18n {
+    in-out property <bool> en: false;
+}
+
 export component MainWindow inherits Window {
-    title: "运行环境集成助手";
+    title: (I18n.en ? "Runtime Environment Assistant" : "运行环境集成助手");
     icon: @image-url("../assets/icon-64.png");
     width: 1160px;
     height: 780px;
@@ -502,9 +507,9 @@ export component MainWindow inherits Window {
     in-out property <string> home-need-title;
     in-out property <string> home-need-common;
     in-out property <string> home-need-other;
-    in-out property <string> home-need-all-btn: "查看全部缺失";
-    in-out property <string> home-need-common-btn: "只看常用缺失";
-    in-out property <string> scan-btn-text: "重新扫描";
+    in-out property <string> home-need-all-btn: (I18n.en ? "View all missing" : "查看全部缺失");
+    in-out property <string> home-need-common-btn: (I18n.en ? "View common missing" : "只看常用缺失");
+    in-out property <string> scan-btn-text: (I18n.en ? "Rescan" : "重新扫描");
     in-out property <bool> scanning: false;
     in-out property <bool> busy: false;
     in-out property <string> busy-text;
@@ -518,8 +523,8 @@ export component MainWindow inherits Window {
     // 多选批量安装
     in-out property <int> sel-count: 0;
     in-out property <string> sel-text;
-    in-out property <string> sel-btn-label: "安装所选";
-    in-out property <string> select-all-label: "全选可装";
+    in-out property <string> sel-btn-label: (I18n.en ? "Install selected" : "安装所选");
+    in-out property <string> select-all-label: (I18n.en ? "Select installable" : "全选可装");
     in-out property <bool> select-all-visible: false;
     in-out property <string> list-legend-1;
     in-out property <string> list-legend-2;
@@ -537,14 +542,14 @@ export component MainWindow inherits Window {
     in-out property <string> d-action;
     in-out property <bool> d-can-install: false;
     in-out property <bool> d-has-url: false;
-    in-out property <string> d-install-label: "安装";
+    in-out property <string> d-install-label: (I18n.en ? "Install" : "安装");
 
     // 确认弹窗
     in-out property <bool> confirm-open: false;
     in-out property <int> confirm-idx: -1;
     in-out property <string> confirm-title;
     in-out property <string> confirm-note;
-    in-out property <string> confirm-btn-label: "确认下载并安装";
+    in-out property <string> confirm-btn-label: (I18n.en ? "Confirm download and install" : "确认下载并安装");
     in-out property <bool> confirm-batch: false;
     // 自定义检测项
     in-out property <bool> custom-open: false;
@@ -553,8 +558,8 @@ export component MainWindow inherits Window {
     in-out property <string> custom-target;
     in-out property <int> custom-kind: 0;
     in-out property <string> custom-msg;
-    in-out property <string> custom-placeholder: "例如：D:\\Tools\\app.exe（或只填 app.exe 从 PATH 查找）";
-    in-out property <string> custom-btn-label: "自定义检测项";
+    in-out property <string> custom-placeholder: (I18n.en ? "e.g. D:\\Tools\\app.exe (or app.exe to search PATH)" : "例如：D:\\Tools\\app.exe（或只填 app.exe 从 PATH 查找）");
+    in-out property <string> custom-btn-label: (I18n.en ? "Custom checks" : "自定义检测项");
     // 导出报告完成提示
     in-out property <bool> report-open: false;
     in-out property <string> report-path;
@@ -664,19 +669,19 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     spacing: 1px;
-                    Text { text: "运行环境集成助手"; font-size: 16px; font-weight: 700; color: #111111; }
-                    Text { text: "只读检测 · 官方来源 · 可复验"; font-size: 11px; color: #9a9a9a; }
+                    Text { text: (I18n.en ? "Runtime Environment Assistant" : "运行环境集成助手"); font-size: 16px; font-weight: 700; color: #111111; }
+                    Text { text: (I18n.en ? "Read-only check · Official sources · Verifiable" : "只读检测 · 官方来源 · 可复验"); font-size: 11px; color: #9a9a9a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 MInput {
                     text <=> root.search-query;
-                    hint: "搜索 VC++、CUDA，回车";
+                    hint: (I18n.en ? "Search VC++, CUDA; press Enter" : "搜索 VC++、CUDA，回车");
                     width: 250px;
                     horizontal-stretch: 0;
                     submitted => { root.search-submit(); }
                 }
                 MButton {
-                    label: "搜索";
+                    label: (I18n.en ? "Search" : "搜索");
                     btn-w: 60px;
                     disabled: root.scanning || root.busy;
                     clicked => { root.search-submit(); }
@@ -689,13 +694,13 @@ export component MainWindow inherits Window {
                     clicked => { root.scan-clicked(); }
                 }
                 MButton {
-                    label: "导出报告";
+                    label: (I18n.en ? "Export report" : "导出报告");
                     btn-w: 104px;
                     disabled: root.scanning || root.busy;
                     clicked => { root.export-report(); }
                 }
                 MButton {
-                    label: "数据目录";
+                    label: (I18n.en ? "Data folder" : "数据目录");
                     btn-w: 104px;
                     clicked => { root.open-data-dir(); }
                 }
@@ -731,8 +736,8 @@ export component MainWindow inherits Window {
                     Rectangle { horizontal-stretch: 1; }
                     if root.busy : Text { text: root.busy-text; font-size: 12px; color: #111111; vertical-alignment: center; }
                     if root.busy && root.queue-running : MButton {
-                        label: "取消剩余";
-                        btn-w: 84px;
+                        label: (I18n.en ? "Cancel remaining" : "取消剩余");
+                        btn-w: (I18n.en ? 132px : 84px);
                         btn-h: 28px;
                         small: true;
                         clicked => { root.cancel-queue(); }
@@ -755,10 +760,10 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         height: 26px;
                         spacing: 10px;
-                        Text { text: "全局扫描 · 需要什么"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                        Text { text: (I18n.en ? "Global scan · What's needed" : "全局扫描 · 需要什么"); font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
                         Text { text: root.home-need-title; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        MButton { label: root.home-need-common-btn; btn-w: 148px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-common-missing(); } }
-                        MButton { label: root.home-need-all-btn; primary: true; btn-w: 148px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-all-missing(); } }
+                        MButton { label: root.home-need-common-btn; btn-w: (I18n.en ? 206px : 148px); btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-common-missing(); } }
+                        MButton { label: root.home-need-all-btn; primary: true; btn-w: (I18n.en ? 178px : 148px); btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-all-missing(); } }
                     }
                     Text { text: root.home-need-common; font-size: 12px; color: #222222; overflow: elide; }
                     Text { text: root.home-need-other; font-size: 11px; color: #8a8a8a; overflow: elide; }
@@ -780,9 +785,9 @@ export component MainWindow inherits Window {
                     HorizontalLayout {
                         spacing: 10px;
                         height: 28px;
-                        Text { text: "安装队列"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                        Text { text: (I18n.en ? "Install queue" : "安装队列"); font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
                         Text { text: root.queue-headline; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        MButton { label: "清空记录"; btn-w: 84px; btn-h: 26px; small: true; disabled: root.busy; clicked => { root.clear-queue(); } }
+                        MButton { label: (I18n.en ? "Clear" : "清空记录"); btn-w: 84px; btn-h: 26px; small: true; disabled: root.busy; clicked => { root.clear-queue(); } }
                     }
                     ScrollView {
                         vertical-stretch: 1;
@@ -796,7 +801,7 @@ export component MainWindow inherits Window {
                                 Text { text: q.name; font-size: 13px; color: #111111; width: 170px; overflow: elide; vertical-alignment: center; }
                                 VerticalLayout {
                                     alignment: center;
-                                    StatusTag { label: q.stage; tone: q.tone; tag-w: 64px; }
+                                    StatusTag { label: q.stage; tone: q.tone; tag-w: (I18n.en ? 116px : 64px); }
                                 }
                                 Text { text: q.detail; font-size: 12px; color: #777777; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
                             }
@@ -805,7 +810,7 @@ export component MainWindow inherits Window {
                 }
             }
 
-            Text { text: "七大类运行环境"; font-size: 14px; font-weight: 700; color: #111111; }
+            Text { text: (I18n.en ? "Seven runtime categories" : "七大类运行环境"); font-size: 14px; font-weight: 700; color: #111111; }
 
             ScrollView {
                 vertical-stretch: 1;
@@ -832,12 +837,12 @@ export component MainWindow inherits Window {
 
             HorizontalLayout {
                 spacing: 10px;
-                MButton { label: "最近操作记录"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(2); } }
-                MButton { label: "离线缓存"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(3); } }
-                MButton { label: "设置与信息"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(4); } }
-                MButton { label: "软件诊断"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(5); } }
+                MButton { label: (I18n.en ? "Recent operations" : "最近操作记录"); btn-w: (I18n.en ? 152px : 116px); btn-h: 34px; small: true; clicked => { root.open-page(2); } }
+                MButton { label: (I18n.en ? "Offline cache" : "离线缓存"); btn-w: (I18n.en ? 128px : 116px); btn-h: 34px; small: true; clicked => { root.open-page(3); } }
+                MButton { label: (I18n.en ? "Settings & info" : "设置与信息"); btn-w: (I18n.en ? 146px : 116px); btn-h: 34px; small: true; clicked => { root.open-page(4); } }
+                MButton { label: (I18n.en ? "Software diagnostics" : "软件诊断"); btn-w: (I18n.en ? 170px : 116px); btn-h: 34px; small: true; clicked => { root.open-page(5); } }
                 Rectangle { horizontal-stretch: 1; }
-                Text { text: "点击卡片进入分类详情"; font-size: 12px; color: #9a9a9a; vertical-alignment: center; }
+                Text { text: (I18n.en ? "Click a card to open its category" : "点击卡片进入分类详情"); font-size: 12px; color: #9a9a9a; vertical-alignment: center; }
             }
         }
 
@@ -851,7 +856,7 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             HorizontalLayout {
                 spacing: 12px;
-                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                MButton { label: (I18n.en ? "← Back" : "← 返回"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: root.cat-title; font-size: 19px; font-weight: 700; color: #111111; }
@@ -863,16 +868,16 @@ export component MainWindow inherits Window {
             }
             HorizontalLayout {
                 spacing: 8px;
-                FilterChip { label: "全部"; btn-w: 60px; active: root.filter == 0; clicked => { root.set-filter(0); } }
-                FilterChip { label: "缺失"; btn-w: 60px; active: root.filter == 1; clicked => { root.set-filter(1); } }
-                if root.current-cat == 0 : FilterChip { label: "常用优先"; btn-w: 84px; active: root.filter == 5; clicked => { root.set-filter(5); } }
-                if root.current-cat == 0 : FilterChip { label: "常用全部"; btn-w: 84px; active: root.filter == 6; clicked => { root.set-filter(6); } }
-                FilterChip { label: "可更新"; btn-w: 72px; active: root.filter == 4; clicked => { root.set-filter(4); } }
-                FilterChip { label: "已安装"; btn-w: 72px; active: root.filter == 2; clicked => { root.set-filter(2); } }
-                FilterChip { label: "未知"; btn-w: 60px; active: root.filter == 3; clicked => { root.set-filter(3); } }
+                FilterChip { label: (I18n.en ? "All" : "全部"); btn-w: (I18n.en ? 60px : 60px); active: root.filter == 0; clicked => { root.set-filter(0); } }
+                FilterChip { label: (I18n.en ? "Missing" : "缺失"); btn-w: (I18n.en ? 80px : 60px); active: root.filter == 1; clicked => { root.set-filter(1); } }
+                if root.current-cat == 0 : FilterChip { label: (I18n.en ? "Common first" : "常用优先"); btn-w: (I18n.en ? 108px : 84px); active: root.filter == 5; clicked => { root.set-filter(5); } }
+                if root.current-cat == 0 : FilterChip { label: (I18n.en ? "All common" : "常用全部"); btn-w: (I18n.en ? 104px : 84px); active: root.filter == 6; clicked => { root.set-filter(6); } }
+                FilterChip { label: (I18n.en ? "Updatable" : "可更新"); btn-w: (I18n.en ? 90px : 72px); active: root.filter == 4; clicked => { root.set-filter(4); } }
+                FilterChip { label: (I18n.en ? "Installed" : "已安装"); btn-w: (I18n.en ? 84px : 72px); active: root.filter == 2; clicked => { root.set-filter(2); } }
+                FilterChip { label: (I18n.en ? "Unknown" : "未知"); btn-w: (I18n.en ? 82px : 60px); active: root.filter == 3; clicked => { root.set-filter(3); } }
                 Rectangle { horizontal-stretch: 1; }
                 if root.search-active : MButton {
-                    label: "清除搜索";
+                    label: (I18n.en ? "Clear search" : "清除搜索");
                     btn-w: 96px;
                     btn-h: 30px;
                     small: true;
@@ -881,7 +886,7 @@ export component MainWindow inherits Window {
                 }
                 if root.select-all-visible : MButton {
                     label: root.select-all-label;
-                    btn-w: 132px;
+                    btn-w: (I18n.en ? 154px : 132px);
                     btn-h: 30px;
                     small: true;
                     disabled: root.busy || root.scanning;
@@ -909,8 +914,8 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
-                    Text { text: root.search-active ? "没有匹配的组件" : "没有符合条件的条目"; font-size: 14px; color: #999999; horizontal-alignment: center; }
-                    Text { text: root.search-active ? "换个关键词试试，或点「清除搜索」查看全部组件" : "可以切换上方筛选查看其它状态"; font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                    Text { text: root.search-active ? (I18n.en ? "No matching components" : "没有匹配的组件") : (I18n.en ? "No matching items" : "没有符合条件的条目"); font-size: 14px; color: #999999; horizontal-alignment: center; }
+                    Text { text: root.search-active ? (I18n.en ? "Try another keyword, or click \"Clear search\" to view all components" : "换个关键词试试，或点「清除搜索」查看全部组件") : (I18n.en ? "Switch the filter above to see other statuses" : "可以切换上方筛选查看其它状态"); font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
                 }
             }
             if root.rows.length > 0 : ScrollView {
@@ -941,9 +946,9 @@ export component MainWindow inherits Window {
                     if root.busy : Text { text: root.busy-text; font-size: 12px; color: #111111; vertical-alignment: center; overflow: elide; }
                     if !root.busy : Text { text: root.sel-text; font-size: 12px; color: #333333; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                     Rectangle { horizontal-stretch: 1; }
-                    if root.busy && root.queue-running : MButton { label: "取消剩余"; btn-w: 96px; btn-h: 30px; small: true; clicked => { root.cancel-queue(); } }
-                    if !root.busy : MButton { label: "清空选择"; btn-w: 88px; btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.clear-selection(); } }
-                    if !root.busy : MButton { label: root.sel-btn-label; primary: true; btn-w: 140px; btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.open-batch-confirm(); } }
+                    if root.busy && root.queue-running : MButton { label: (I18n.en ? "Cancel remaining" : "取消剩余"); btn-w: (I18n.en ? 132px : 96px); btn-h: 30px; small: true; clicked => { root.cancel-queue(); } }
+                    if !root.busy : MButton { label: (I18n.en ? "Clear selection" : "清空选择"); btn-w: (I18n.en ? 132px : 88px); btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.clear-selection(); } }
+                    if !root.busy : MButton { label: root.sel-btn-label; primary: true; btn-w: (I18n.en ? 168px : 140px); btn-h: 30px; small: true; disabled: root.scanning; clicked => { root.open-batch-confirm(); } }
                 }
             }
         }
@@ -958,20 +963,20 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             HorizontalLayout {
                 spacing: 12px;
-                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                MButton { label: (I18n.en ? "← Back" : "← 返回"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
-                    Text { text: "最近操作记录"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "只记录本机做过的安装/校验结果，不联网上报"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: (I18n.en ? "Recent operations" : "最近操作记录"); font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: (I18n.en ? "Only records local install/verification results; nothing is uploaded" : "只记录本机做过的安装/校验结果，不联网上报"); font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                MButton { label: "打开日志目录"; btn-w: 116px; btn-h: 32px; small: true; clicked => { root.open-log-dir(); } }
+                MButton { label: (I18n.en ? "Open log folder" : "打开日志目录"); btn-w: (I18n.en ? 152px : 116px); btn-h: 32px; small: true; clicked => { root.open-log-dir(); } }
             }
             if root.history-rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: center;
-                    Text { text: "还没有操作记录"; font-size: 14px; color: #999999; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "No operations recorded yet" : "还没有操作记录"); font-size: 14px; color: #999999; horizontal-alignment: center; }
                 }
             }
             if root.history-rows.length > 0 : ScrollView {
@@ -1035,30 +1040,30 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             HorizontalLayout {
                 spacing: 12px;
-                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                MButton { label: (I18n.en ? "← Back" : "← 返回"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
-                    Text { text: "离线缓存"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "已下载的官方安装包缓存在 data\\downloads；可导出离线包（含 manifest.json 哈希清单）拷到离线机器，再导入校验"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: (I18n.en ? "Offline cache" : "离线缓存"); font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: (I18n.en ? "Downloaded official installers are cached in data\\downloads. Export an offline package (with manifest.json) for an offline PC, then import and verify" : "已下载的官方安装包缓存在 data\\downloads；可导出离线包（含 manifest.json 哈希清单）拷到离线机器，再导入校验"); font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                MButton { label: "打开缓存目录"; btn-w: 116px; btn-h: 32px; small: true; clicked => { root.open-cache-dir(); } }
+                MButton { label: (I18n.en ? "Open cache folder" : "打开缓存目录"); btn-w: (I18n.en ? 152px : 116px); btn-h: 32px; small: true; clicked => { root.open-cache-dir(); } }
             }
             HorizontalLayout {
                 spacing: 10px;
                 Text { text: root.cache-size-text; font-size: 13px; color: #444444; vertical-alignment: center; }
                 Rectangle { horizontal-stretch: 1; }
-                MButton { label: "导出离线包"; btn-w: 104px; btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.cache-rows.length == 0; clicked => { root.export-offline(); } }
-                MButton { label: "导入离线包"; btn-w: 104px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.import-offline(); } }
-                MButton { label: "清理缓存"; btn-w: 104px; btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.cache-rows.length == 0; clicked => { root.clear-cache(); } }
+                MButton { label: (I18n.en ? "Export offline package" : "导出离线包"); btn-w: (I18n.en ? 184px : 104px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.cache-rows.length == 0; clicked => { root.export-offline(); } }
+                MButton { label: (I18n.en ? "Import offline package" : "导入离线包"); btn-w: (I18n.en ? 184px : 104px); btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.import-offline(); } }
+                MButton { label: (I18n.en ? "Clear cache" : "清理缓存"); btn-w: (I18n.en ? 112px : 104px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.cache-rows.length == 0; clicked => { root.clear-cache(); } }
             }
             if root.cache-rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
                 VerticalLayout {
                     alignment: center;
                     spacing: 6px;
-                    Text { text: "缓存目录目前是空的"; font-size: 14px; color: #999999; horizontal-alignment: center; }
-                    Text { text: "点击 A 级条目的「安装」并确认后，官方安装包会下载到这里"; font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "The cache folder is empty" : "缓存目录目前是空的"); font-size: 14px; color: #999999; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "After clicking \"Install\" on a Tier A item and confirming, its official installer is downloaded here" : "点击 A 级条目的「安装」并确认后，官方安装包会下载到这里"); font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
                 }
             }
             if root.cache-rows.length > 0 : ScrollView {
@@ -1103,11 +1108,11 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             HorizontalLayout {
                 spacing: 12px;
-                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                MButton { label: (I18n.en ? "← Back" : "← 返回"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
-                    Text { text: "设置与信息"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "v1.2 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: (I18n.en ? "Settings & info" : "设置与信息"); font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: (I18n.en ? "v1.2 portable: all data stays in data\\; no telemetry, accounts, or uploads" : "v1.2 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"); font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -1130,27 +1135,27 @@ export component MainWindow inherits Window {
                             padding-top: 16px;
                             padding-bottom: 16px;
                             spacing: 6px;
-                            Text { text: "本机与规则库"; font-size: 14px; font-weight: 700; color: #111111; }
-                            KVRow { k: "操作系统"; v: root.sys-info; }
-                            KVRow { k: "程序版本"; v: "v1.2（绿色便携）"; }
-                            KVRow { k: "规则库"; v: root.rules-version; }
-                            KVRow { k: "数据目录"; v: root.data-dir; }
-                            KVRow { k: "下载缓存"; v: root.cache-size-text; }
-                            KVRow { k: "下载偏好"; v: root.pref-summary; }
+                            Text { text: (I18n.en ? "System & rule base" : "本机与规则库"); font-size: 14px; font-weight: 700; color: #111111; }
+                            KVRow { k: (I18n.en ? "Operating system" : "操作系统"); v: root.sys-info; kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "App version" : "程序版本"); v: (I18n.en ? "v1.2 (portable)" : "v1.2（绿色便携）"); kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "Rule base" : "规则库"); v: root.rules-version; kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "Data folder" : "数据目录"); v: root.data-dir; kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "Download cache" : "下载缓存"); v: root.cache-size-text; kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "Download preferences" : "下载偏好"); v: root.pref-summary; kw: (I18n.en ? 150px : 96px); }
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: "更新与统计"; font-size: 12px; color: #8a8a8a; width: 96px; vertical-alignment: center; }
+                                Text { text: (I18n.en ? "Updates & statistics" : "更新与统计"); font-size: 12px; color: #8a8a8a; width: (I18n.en ? 150px : 96px); vertical-alignment: center; }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Text { text: "自动检查更新"; font-size: 12px; color: #444444; vertical-alignment: center; }
+                                    Text { text: (I18n.en ? "Automatic update check" : "自动检查更新"); font-size: 12px; color: #444444; vertical-alignment: center; }
                                     VerticalLayout { alignment: center; SwitchOff { } }
-                                    Text { text: "关闭"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                    Text { text: (I18n.en ? "Off" : "关闭"); font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
                                 }
                                 HorizontalLayout {
                                     spacing: 8px;
-                                    Text { text: "匿名统计"; font-size: 12px; color: #444444; vertical-alignment: center; }
+                                    Text { text: (I18n.en ? "Anonymous statistics" : "匿名统计"); font-size: 12px; color: #444444; vertical-alignment: center; }
                                     VerticalLayout { alignment: center; SwitchOff { } }
-                                    Text { text: "关闭（固定关闭：不自动联网、不收集任何数据；规则库可手动检查更新）"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                    Text { text: (I18n.en ? "Off (always off: no automatic network access or data collection; rule updates are manual)" : "关闭（固定关闭：不自动联网、不收集任何数据；规则库可手动检查更新）"); font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
@@ -1167,19 +1172,19 @@ export component MainWindow inherits Window {
                             padding-top: 12px;
                             padding-bottom: 12px;
                             spacing: 7px;
-                            Text { text: "偏好设置"; font-size: 14px; font-weight: 700; color: #111111; }
-                            Text { text: "仅保存在本机 data\\settings.json，只影响本工具的下载与缓存，不改动任何系统设置。"; font-size: 12px; color: #8a8a8a; }
-                            Text { text: "下载目录（留空 = 默认 data\\downloads；缓存和离线包都使用这个目录）"; font-size: 12px; color: #444444; }
-                            MInput { text <=> root.settings-dir-input; hint: "例如 D:\\RuntimeCache\\downloads；留空使用默认目录"; }
-                            Text { text: "缓存上限（MB，填 0 表示不限制；超出后按最旧优先清理下载缓存）"; font-size: 12px; color: #444444; }
-                            MInput { text <=> root.settings-limit-input; hint: "默认 2048 MB"; }
-                            Text { text: "代理（留空 = 跟随系统代理；也可填 http://127.0.0.1:7890）"; font-size: 12px; color: #444444; }
-                            MInput { text <=> root.settings-proxy-input; hint: "留空跟随系统，或 http://127.0.0.1:7890"; }
+                            Text { text: (I18n.en ? "Preferences" : "偏好设置"); font-size: 14px; font-weight: 700; color: #111111; }
+                            Text { text: (I18n.en ? "Stored only in local data\\settings.json. Affects downloads and caching only; no system settings are changed." : "仅保存在本机 data\\settings.json，只影响本工具的下载与缓存，不改动任何系统设置。"); font-size: 12px; color: #8a8a8a; }
+                            Text { text: (I18n.en ? "Download folder (blank = data\\downloads; used for cache and offline packages)" : "下载目录（留空 = 默认 data\\downloads；缓存和离线包都使用这个目录）"); font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-dir-input; hint: (I18n.en ? "e.g. D:\\RuntimeCache\\downloads; leave blank for default" : "例如 D:\\RuntimeCache\\downloads；留空使用默认目录"); }
+                            Text { text: (I18n.en ? "Cache limit (MB; 0 = unlimited; oldest cached files are removed first)" : "缓存上限（MB，填 0 表示不限制；超出后按最旧优先清理下载缓存）"); font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-limit-input; hint: (I18n.en ? "Default: 2048 MB" : "默认 2048 MB"); }
+                            Text { text: (I18n.en ? "Proxy (blank = system proxy; e.g. http://127.0.0.1:7890)" : "代理（留空 = 跟随系统代理；也可填 http://127.0.0.1:7890）"); font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-proxy-input; hint: (I18n.en ? "Blank follows the system; or http://127.0.0.1:7890" : "留空跟随系统，或 http://127.0.0.1:7890"); }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
-                                MButton { label: "保存设置"; primary: true; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.save-settings(); } }
-                                MButton { label: "恢复默认"; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.reset-settings(); } }
+                                MButton { label: (I18n.en ? "Save settings" : "保存设置"); primary: true; btn-w: (I18n.en ? 130px : 104px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.save-settings(); } }
+                                MButton { label: (I18n.en ? "Restore defaults" : "恢复默认"); btn-w: (I18n.en ? 148px : 104px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.reset-settings(); } }
                                 Text { text: root.settings-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                             }
                         }
@@ -1197,19 +1202,19 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: "规则库独立更新"; font-size: 14px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                                Text { text: (I18n.en ? "Independent rule-base update" : "规则库独立更新"); font-size: 14px; font-weight: 700; color: #111111; vertical-alignment: center; }
                                 Rectangle { horizontal-stretch: 1; }
                                 Text { text: root.rules-info; font-size: 12px; color: #666666; vertical-alignment: center; overflow: elide; }
                             }
-                            Text { text: "更新包必须通过内置公钥签名校验，并再次核对官方域名白名单与驱动/办公只读红线；应用前列出将变更的条目，由你确认后才写入，自动备份旧规则到 data\\rules-backups\\。"; font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
-                            Text { text: "在线更新源（选填）：填写返回签名更新包的 HTTPS 直链；程序不自动联网检查，只有点击「检查规则更新」时才会访问。本机调试允许 http://127.0.0.1。"; font-size: 12px; color: #444444; wrap: word-wrap; }
-                            MInput { text <=> root.rules-feed-input; hint: "例如 https://你的域名/rules.pkg；留空则只使用本地更新包导入"; }
+                            Text { text: (I18n.en ? "Update packages must pass built-in public-key signature validation and be rechecked against the official-domain allowlist and the read-only rules for drivers/office software. Changes are listed for confirmation before writing; old rules are backed up to data\\rules-backups\\." : "更新包必须通过内置公钥签名校验，并再次核对官方域名白名单与驱动/办公只读红线；应用前列出将变更的条目，由你确认后才写入，自动备份旧规则到 data\\rules-backups\\。"); font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "Online update source (optional): HTTPS direct link to a signed update package. The app never checks automatically; it connects only when you click \"Check rule updates\". Local debugging allows http://127.0.0.1." : "在线更新源（选填）：填写返回签名更新包的 HTTPS 直链；程序不自动联网检查，只有点击「检查规则更新」时才会访问。本机调试允许 http://127.0.0.1。"); font-size: 12px; color: #444444; wrap: word-wrap; }
+                            MInput { text <=> root.rules-feed-input; hint: (I18n.en ? "e.g. https://your-domain/rules.pkg; leave blank to use local packages only" : "例如 https://你的域名/rules.pkg；留空则只使用本地更新包导入"); }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
-                                MButton { label: "检查规则更新"; primary: true; btn-w: 116px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
-                                MButton { label: "导入规则更新包"; btn-w: 132px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-rule-update(); } }
-                                MButton { label: "恢复内置规则"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.restore-builtin-rules(); } }
+                                MButton { label: (I18n.en ? "Check rule updates" : "检查规则更新"); primary: true; btn-w: (I18n.en ? 160px : 116px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
+                                MButton { label: (I18n.en ? "Import rule update" : "导入规则更新包"); btn-w: (I18n.en ? 160px : 132px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-rule-update(); } }
+                                MButton { label: (I18n.en ? "Restore built-in rules" : "恢复内置规则"); btn-w: (I18n.en ? 184px : 118px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.restore-builtin-rules(); } }
                                 Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                             }
                             if root.rules-has-preview : Rectangle {
@@ -1228,8 +1233,8 @@ export component MainWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: 10px;
                                         height: 32px;
-                                        MButton { label: "确认应用更新"; primary: true; btn-w: 120px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
-                                        MButton { label: "放弃"; btn-w: 68px; btn-h: 30px; small: true; clicked => { root.cancel-rule-update(); } }
+                                        MButton { label: (I18n.en ? "Apply update" : "确认应用更新"); primary: true; btn-w: 120px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
+                                        MButton { label: (I18n.en ? "Discard" : "放弃"); btn-w: 68px; btn-h: 30px; small: true; clicked => { root.cancel-rule-update(); } }
                                     }
                                 }
                             }
@@ -1246,18 +1251,18 @@ export component MainWindow inherits Window {
                             padding-top: 16px;
                             padding-bottom: 16px;
                             spacing: 8px;
-                            Text { text: "默认安全策略（推荐值，固定不可自动更改）"; font-size: 14px; font-weight: 700; color: #111111; }
-                            Text { text: "· 自动安装只做 A 级，B 级只给官方入口，C 级只读；大类 6 驱动永久只读，绝不自动装驱动。"; font-size: 12px; color: #555555; wrap: word-wrap; }
-                            Text { text: "· 默认不联网遥测、不自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"; font-size: 12px; color: #555555; wrap: word-wrap; }
-                            Text { text: "· 只从官方白名单域名下载；校验 Authenticode 签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。"; font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "Default safety policy (fixed; cannot be changed automatically)" : "默认安全策略（推荐值，固定不可自动更改）"); font-size: 14px; font-weight: 700; color: #111111; }
+                            Text { text: (I18n.en ? "· Automatic installs cover Tier A only; Tier B gives official links; Tier C is read-only. Category 6 drivers are permanently read-only and never auto-installed." : "· 自动安装只做 A 级，B 级只给官方入口，C 级只读；大类 6 驱动永久只读，绝不自动装驱动。"); font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "· No telemetry and no automatic rule updates. Every install requires confirmation; a restore point is attempted and its result reported honestly." : "· 默认不联网遥测、不自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"); font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "· Download only from allowlisted official domains; verify Authenticode signatures and known SHA-256 hashes; re-scan after install instead of trusting exit codes." : "· 只从官方白名单域名下载；校验 Authenticode 签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。"); font-size: 12px; color: #555555; wrap: word-wrap; }
                         }
                     }
                     HorizontalLayout {
                         spacing: 10px;
-                        MButton { label: "打开数据目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-data-dir(); } }
-                        MButton { label: "打开缓存目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-cache-dir(); } }
-                        MButton { label: "打开日志目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-log-dir(); } }
-                        MButton { label: "导出报告"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.export-report(); } }
+                        MButton { label: (I18n.en ? "Open data folder" : "打开数据目录"); btn-w: (I18n.en ? 152px : 124px); btn-h: 34px; small: true; clicked => { root.open-data-dir(); } }
+                        MButton { label: (I18n.en ? "Open cache folder" : "打开缓存目录"); btn-w: (I18n.en ? 152px : 124px); btn-h: 34px; small: true; clicked => { root.open-cache-dir(); } }
+                        MButton { label: (I18n.en ? "Open log folder" : "打开日志目录"); btn-w: (I18n.en ? 152px : 124px); btn-h: 34px; small: true; clicked => { root.open-log-dir(); } }
+                        MButton { label: (I18n.en ? "Export report" : "导出报告"); btn-w: (I18n.en ? 136px : 124px); btn-h: 34px; small: true; clicked => { root.export-report(); } }
                         MButton { label: root.custom-btn-label; btn-w: 174px; btn-h: 34px; small: true; clicked => { root.open-custom(); } }
                     }
                 }
@@ -1274,15 +1279,15 @@ export component MainWindow inherits Window {
             vertical-stretch: 1;
             HorizontalLayout {
                 spacing: 12px;
-                MButton { label: "← 返回"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
+                MButton { label: (I18n.en ? "← Back" : "← 返回"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.go-home(); } }
                 VerticalLayout {
                     spacing: 2px;
                     horizontal-stretch: 1;
-                    Text { text: "软件诊断"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "选一个打不开的软件，或从已安装软件里选，也可以把 exe / dll 拖进窗口；只读分析依赖，不运行、不联网、不上传"; font-size: 12px; color: #8a8a8a; overflow: elide; }
+                    Text { text: (I18n.en ? "Software diagnostics" : "软件诊断"); font-size: 19px; font-weight: 700; color: #111111; }
+                    Text { text: (I18n.en ? "Choose an app that won't start, pick an installed app, or drop an exe / dll here. Read-only: nothing is run, uploaded, or sent." : "选一个打不开的软件，或从已安装软件里选，也可以把 exe / dll 拖进窗口；只读分析依赖，不运行、不联网、不上传"); font-size: 12px; color: #8a8a8a; overflow: elide; }
                 }
-                if root.diag-has-result : MButton { label: "已安装软件"; btn-w: 100px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
-                if root.diag-has-result : MButton { label: "重新选择 exe"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
+                if root.diag-has-result : MButton { label: (I18n.en ? "Installed apps" : "已安装软件"); btn-w: (I18n.en ? 130px : 100px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
+                if root.diag-has-result : MButton { label: (I18n.en ? "Choose another exe" : "重新选择 exe"); btn-w: (I18n.en ? 174px : 118px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
             }
             if !root.diag-has-result : Rectangle {
                 vertical-stretch: 1;
@@ -1295,18 +1300,18 @@ export component MainWindow inherits Window {
                     padding-left: 30px;
                     padding-right: 30px;
                     spacing: 9px;
-                    Text { text: "选择一个程序，分析它依赖什么"; font-size: 15px; font-weight: 600; color: #111111; horizontal-alignment: center; }
-                    Text { text: "读取 PE 头判断 32/64 位与是否 .NET 程序，解析普通导入表与延迟导入表；"; font-size: 12px; color: #777777; horizontal-alignment: center; }
-                    Text { text: "在 exe 同目录与系统目录逐个查找 DLL，未找到或位数不符的会列出并映射到七大类组件。"; font-size: 12px; color: #777777; horizontal-alignment: center; }
-                    Text { text: "只读分析：不运行该程序、不改动任何文件、不联网。"; font-size: 12px; color: #9a9a9a; horizontal-alignment: center; }
-                    Text { text: "除了点击选择，也可以把 exe / dll 从资源管理器直接拖进窗口"; font-size: 12px; color: #555555; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "Choose a program to analyze its dependencies" : "选择一个程序，分析它依赖什么"); font-size: 15px; font-weight: 600; color: #111111; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "Reads the PE header to detect 32/64-bit and .NET, then parses normal and delay import tables." : "读取 PE 头判断 32/64 位与是否 .NET 程序，解析普通导入表与延迟导入表；"); font-size: 12px; color: #777777; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "Searches for each DLL beside the exe and in system folders; missing or wrong-bitness DLLs are listed and mapped to the seven categories." : "在 exe 同目录与系统目录逐个查找 DLL，未找到或位数不符的会列出并映射到七大类组件。"); font-size: 12px; color: #777777; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "Read-only analysis: the program is not run, files are not changed, and no network is used." : "只读分析：不运行该程序、不改动任何文件、不联网。"); font-size: 12px; color: #9a9a9a; horizontal-alignment: center; }
+                    Text { text: (I18n.en ? "You can also drag an exe / dll from Explorer into this window" : "除了点击选择，也可以把 exe / dll 从资源管理器直接拖进窗口"); font-size: 12px; color: #555555; horizontal-alignment: center; }
                     Rectangle { height: 8px; }
                     HorizontalLayout {
                         alignment: center;
                         spacing: 10px;
                         width: 100%;
-                        MButton { label: "选择 exe 分析"; primary: true; btn-w: 150px; btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
-                        MButton { label: "从已安装软件选择"; btn-w: 160px; btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
+                        MButton { label: (I18n.en ? "Choose exe to analyze" : "选择 exe 分析"); primary: true; btn-w: (I18n.en ? 186px : 150px); btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
+                        MButton { label: (I18n.en ? "Choose installed app" : "从已安装软件选择"); btn-w: (I18n.en ? 190px : 160px); btn-h: 36px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-diag-apps(); } }
                     }
                     Text { text: root.diag-msg; font-size: 12px; color: #666666; horizontal-alignment: center; }
                 }
@@ -1333,7 +1338,7 @@ export component MainWindow inherits Window {
                                 spacing: 10px;
                                 Text { text: root.diag-file; font-size: 16px; font-weight: 700; color: #111111; vertical-alignment: center; }
                                 Text { text: root.diag-meta; font-size: 12px; color: #666666; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                                MButton { label: "清空"; btn-w: 64px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.clear-diag(); } }
+                                MButton { label: (I18n.en ? "Clear" : "清空"); btn-w: 64px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.clear-diag(); } }
                             }
                             Text { text: root.diag-path; font-size: 12px; color: #8a8a8a; overflow: elide; }
                             Rectangle { height: 1px; background: #eeeeee; }
@@ -1353,20 +1358,20 @@ export component MainWindow inherits Window {
                             padding-top: 12px;
                             padding-bottom: 12px;
                             spacing: 7px;
-                            Text { text: "这个软件需要什么"; font-size: 14px; font-weight: 700; color: #111111; }
-                            if root.diag-needs.length == 0 : Text { text: "没有从导入表识别到七大类运行库依赖；它可能自带运行库或只用 Windows 系统组件。若程序是 .NET / WebView2 / Electron 等，建议再按程序说明核对对应运行时。"; font-size: 12px; color: #777777; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "What this app needs" : "这个软件需要什么"); font-size: 14px; font-weight: 700; color: #111111; }
+                            if root.diag-needs.length == 0 : Text { text: (I18n.en ? "No dependencies from the seven runtime categories were found in the import table; the app may bundle its own runtime or use only Windows components. For .NET / WebView2 / Electron apps, also check the runtime stated in the app's documentation." : "没有从导入表识别到七大类运行库依赖；它可能自带运行库或只用 Windows 系统组件。若程序是 .NET / WebView2 / Electron 等，建议再按程序说明核对对应运行时。"); font-size: 12px; color: #777777; wrap: word-wrap; }
                             for n in root.diag-needs : HorizontalLayout {
                                 height: 34px;
                                 spacing: 10px;
                                 Text { text: n.name; font-size: 13px; font-weight: 600; color: #111111; width: 250px; vertical-alignment: center; overflow: elide; }
-                                VerticalLayout { alignment: center; StatusTag { label: n.status; tone: n.tone; tag-w: 64px; } }
+                                VerticalLayout { alignment: center; StatusTag { label: n.status; tone: n.tone; tag-w: (I18n.en ? 118px : 64px); } }
                                 Text { text: n.note; font-size: 12px; color: #666666; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                                if n.can-open : MButton { label: "查看组件"; btn-w: 84px; btn-h: 26px; small: true; clicked => { root.diag-open-item(n.item-id); } }
+                                if n.can-open : MButton { label: (I18n.en ? "View component" : "查看组件"); btn-w: (I18n.en ? 128px : 84px); btn-h: 26px; small: true; clicked => { root.diag-open-item(n.item-id); } }
                             }
                         }
                     }
-                    Text { text: "依赖明细（未找到 / 位数不符排在最前）"; font-size: 13px; font-weight: 700; color: #111111; }
-                    if root.diag-rows.length == 0 : Text { text: "没有解析到导入依赖"; font-size: 12px; color: #999999; }
+                    Text { text: (I18n.en ? "Dependency details (missing / wrong bitness first)" : "依赖明细（未找到 / 位数不符排在最前）"); font-size: 13px; font-weight: 700; color: #111111; }
+                    if root.diag-rows.length == 0 : Text { text: (I18n.en ? "No imported dependencies found" : "没有解析到导入依赖"); font-size: 12px; color: #999999; }
                     for r in root.diag-rows : Rectangle {
                         height: r.advice == "" ? 70px : 104px;
                         border-radius: 10px;
@@ -1383,17 +1388,17 @@ export component MainWindow inherits Window {
                                 spacing: 4px;
                                 horizontal-stretch: 1;
                                 HorizontalLayout {
-                                    spacing: 8px;
+                                    spacing: (I18n.en ? 14px : 8px);
                                     alignment: start;
                                     Text { text: r.dll; font-size: 13px; font-weight: 600; color: #111111; vertical-alignment: center; horizontal-stretch: 0; }
-                                    StatusTag { label: r.status; tone: r.tone; tag-w: 68px; }
+                                    StatusTag { label: r.status; tone: r.tone; tag-w: (I18n.en ? 118px : 68px); }
                                 }
                                 Text { text: r.detail; font-size: 11px; color: #777777; overflow: elide; }
                                 if r.advice != "" : Text { text: r.advice; font-size: 12px; color: #444444; wrap: word-wrap; overflow: elide; }
                             }
                             VerticalLayout {
                                 alignment: center;
-                                if r.can-open : MButton { label: "查看组件"; btn-w: 84px; btn-h: 28px; small: true; clicked => { root.diag-open-item(r.item-id); } }
+                                if r.can-open : MButton { label: (I18n.en ? "View component" : "查看组件"); btn-w: (I18n.en ? 128px : 84px); btn-h: 28px; small: true; clicked => { root.diag-open-item(r.item-id); } }
                             }
                         }
                     }
@@ -1414,7 +1419,7 @@ export component MainWindow inherits Window {
                 padding-right: 28px;
                 spacing: 12px;
                 Text { text: root.status-text; font-size: 12px; color: #444444; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
-                Text { text: "规则库 v" + root.rules-version + " · 仅本地只读扫描 · 无遥测"; font-size: 11px; color: #9a9a9a; vertical-alignment: center; }
+                Text { text: (I18n.en ? "Rule base v" : "规则库 v") + root.rules-version + (I18n.en ? " · Local read-only scan · No telemetry" : " · 仅本地只读扫描 · 无遥测"); font-size: 11px; color: #9a9a9a; vertical-alignment: center; }
             }
         }
     }
@@ -1454,7 +1459,7 @@ export component MainWindow inherits Window {
                             VerticalLayout {
                                 HorizontalLayout {
                                     alignment: end;
-                                    StatusTag { label: root.d-status; tone: root.d-tone; }
+                                    StatusTag { label: root.d-status; tone: root.d-tone; tag-w: (I18n.en ? 76px : 56px); }
                                 }
                             }
                         }
@@ -1464,7 +1469,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
-                                for f in root.detail-rows : KVRow { k: f.label; v: f.value; }
+                                for f in root.detail-rows : KVRow { k: f.label; v: f.value; kw: (I18n.en ? 138px : 96px); row-h: (I18n.en ? 50px : 30px); }
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
@@ -1473,17 +1478,17 @@ export component MainWindow inherits Window {
                             if root.d-can-install : MButton {
                                 label: root.d-install-label;
                                 primary: true;
-                                btn-w: 128px;
+                                btn-w: (I18n.en ? 154px : 128px);
                                 clicked => { root.detail-install(root.detail-idx); }
                             }
                             if root.d-has-url : MButton {
-                                label: "打开官方页面";
-                                btn-w: 124px;
+                                label: (I18n.en ? "Open official page" : "打开官方页面");
+                                btn-w: (I18n.en ? 154px : 124px);
                                 clicked => { root.open-url(root.detail-idx); }
                             }
-                            MButton { label: "复制检测信息"; btn-w: 124px; clicked => { root.copy-info(root.detail-idx); } }
+                            MButton { label: (I18n.en ? "Copy detection info" : "复制检测信息"); btn-w: (I18n.en ? 162px : 124px); clicked => { root.copy-info(root.detail-idx); } }
                             Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "关闭"; btn-w: 80px; clicked => { root.close-detail(); } }
+                            MButton { label: (I18n.en ? "Close" : "关闭"); btn-w: 80px; clicked => { root.close-detail(); } }
                         }
                     }
                 }
@@ -1517,20 +1522,20 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { text: "自定义检测项"; font-size: 18px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                            Text { text: (I18n.en ? "Custom checks" : "自定义检测项"); font-size: 18px; font-weight: 700; color: #111111; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "关闭"; btn-w: 72px; btn-h: 30px; small: true; clicked => { root.close-custom(); } }
+                            MButton { label: (I18n.en ? "Close" : "关闭"); btn-w: 72px; btn-h: 30px; small: true; clicked => { root.close-custom(); } }
                         }
-                        Text { text: "手动添加要检测的 exe / 目录 / 服务名，仅保存在本机 data\\custom_items.json；只读检测，不提供自动安装，不启停服务、不改启动类型。"; font-size: 12px; color: #666666; wrap: word-wrap; }
+                        Text { text: (I18n.en ? "Manually add an exe / folder / service to check. Saved only in local data\\custom_items.json. Read-only: no auto-install, no service start/stop, no startup-type changes." : "手动添加要检测的 exe / 目录 / 服务名，仅保存在本机 data\\custom_items.json；只读检测，不提供自动安装，不启停服务、不改启动类型。"); font-size: 12px; color: #666666; wrap: word-wrap; }
                         Rectangle { height: 1px; background: #eeeeee; }
-                        Text { text: "已有自定义条目"; font-size: 13px; font-weight: 700; color: #111111; }
+                        Text { text: (I18n.en ? "Custom items" : "已有自定义条目"); font-size: 13px; font-weight: 700; color: #111111; }
                         if root.custom-rows.length == 0 : Rectangle {
                             height: 64px;
                             border-radius: 10px;
                             background: #fafafa;
                             border-width: 1px;
                             border-color: #eeeeee;
-                            Text { text: "还没有自定义检测项，在下方添加一条"; font-size: 12px; color: #999999; horizontal-alignment: center; vertical-alignment: center; }
+                            Text { text: (I18n.en ? "No custom checks yet — add one below" : "还没有自定义检测项，在下方添加一条"); font-size: 12px; color: #999999; horizontal-alignment: center; vertical-alignment: center; }
                         }
                         if root.custom-rows.length > 0 : ScrollView {
                             height: 150px;
@@ -1557,37 +1562,37 @@ export component MainWindow inherits Window {
                                             Text { text: r.detail; font-size: 11px; color: #8a8a8a; overflow: elide; }
                                         }
                                         StatusTag { label: r.status; tone: r.tone; tag-w: 56px; }
-                                        MButton { label: "删除"; btn-w: 56px; btn-h: 28px; small: true; clicked => { root.remove-custom(r.id); } }
+                                        MButton { label: (I18n.en ? "Delete" : "删除"); btn-w: 56px; btn-h: 28px; small: true; clicked => { root.remove-custom(r.id); } }
                                     }
                                 }
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
-                        Text { text: "新增一条"; font-size: 13px; font-weight: 700; color: #111111; }
+                        Text { text: (I18n.en ? "Add item" : "新增一条"); font-size: 13px; font-weight: 700; color: #111111; }
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { text: "名称"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
-                            MInput { text <=> root.custom-name; hint: "例如：我的工具"; }
+                            Text { text: (I18n.en ? "Name" : "名称"); font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            MInput { text <=> root.custom-name; hint: (I18n.en ? "e.g. My Tool" : "例如：我的工具"); }
                         }
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { text: "类型"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
-                            FilterChip { label: "exe 文件"; btn-w: 84px; active: root.custom-kind == 0; clicked => { root.set-custom-kind(0); } }
-                            FilterChip { label: "目录"; btn-w: 64px; active: root.custom-kind == 1; clicked => { root.set-custom-kind(1); } }
-                            FilterChip { label: "Windows 服务"; btn-w: 108px; active: root.custom-kind == 2; clicked => { root.set-custom-kind(2); } }
+                            Text { text: (I18n.en ? "Type" : "类型"); font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            FilterChip { label: (I18n.en ? "exe file" : "exe 文件"); btn-w: (I18n.en ? 88px : 84px); active: root.custom-kind == 0; clicked => { root.set-custom-kind(0); } }
+                            FilterChip { label: (I18n.en ? "Folder" : "目录"); btn-w: (I18n.en ? 80px : 64px); active: root.custom-kind == 1; clicked => { root.set-custom-kind(1); } }
+                            FilterChip { label: (I18n.en ? "Windows service" : "Windows 服务"); btn-w: (I18n.en ? 144px : 108px); active: root.custom-kind == 2; clicked => { root.set-custom-kind(2); } }
                             Rectangle { horizontal-stretch: 1; }
                         }
                         HorizontalLayout {
                             spacing: 10px;
-                            Text { text: "目标"; font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
+                            Text { text: (I18n.en ? "Target" : "目标"); font-size: 12px; color: #8a8a8a; width: 48px; vertical-alignment: center; }
                             MInput { text <=> root.custom-target; hint: root.custom-placeholder; submitted => { root.add-custom(); } }
                         }
                         Text { text: root.custom-msg; font-size: 12px; font-weight: 500; color: #111111; height: 18px; vertical-alignment: center; overflow: elide; }
                         HorizontalLayout {
                             spacing: 10px;
                             Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "取消"; btn-w: 76px; btn-h: 32px; small: true; clicked => { root.close-custom(); } }
-                            MButton { label: "添加检测项"; primary: true; btn-w: 110px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.add-custom(); } }
+                            MButton { label: (I18n.en ? "Cancel" : "取消"); btn-w: 76px; btn-h: 32px; small: true; clicked => { root.close-custom(); } }
+                            MButton { label: (I18n.en ? "Add check" : "添加检测项"); primary: true; btn-w: 110px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.add-custom(); } }
                         }
                     }
                 }
@@ -1626,7 +1631,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
-                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? 190px : 96px; }
+                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? (I18n.en ? 200px : 190px) : (I18n.en ? 164px : 96px); row-h: (I18n.en ? 32px : 30px); }
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
@@ -1634,8 +1639,8 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 10px;
                             Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "取消"; btn-w: 88px; clicked => { root.confirm-no(); } }
-                            MButton { label: root.confirm-btn-label; primary: true; btn-w: 176px; clicked => { root.confirm-yes(root.confirm-idx); } }
+                            MButton { label: (I18n.en ? "Cancel" : "取消"); btn-w: 88px; clicked => { root.confirm-no(); } }
+                            MButton { label: root.confirm-btn-label; primary: true; btn-w: (I18n.en ? 224px : 176px); clicked => { root.confirm-yes(root.confirm-idx); } }
                         }
                     }
                 }
@@ -1667,9 +1672,9 @@ export component MainWindow inherits Window {
                         padding-top: 20px;
                         padding-bottom: 18px;
                         spacing: 12px;
-                        Text { text: "报告已导出"; font-size: 18px; font-weight: 700; color: #111111; }
+                        Text { text: (I18n.en ? "Report exported" : "报告已导出"); font-size: 18px; font-weight: 700; color: #111111; }
                         Rectangle { height: 1px; background: #eeeeee; }
-                        Text { text: "已生成 JSON、HTML、CSV 三个同名报告文件，保存在："; font-size: 12px; color: #666666; }
+                        Text { text: (I18n.en ? "JSON, HTML, and CSV reports were created with the same name in:" : "已生成 JSON、HTML、CSV 三个同名报告文件，保存在："); font-size: 12px; color: #666666; }
                         Rectangle {
                             border-radius: 8px;
                             background: #fafafa;
@@ -1693,8 +1698,8 @@ export component MainWindow inherits Window {
                         HorizontalLayout {
                             spacing: 10px;
                             Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "关闭"; btn-w: 88px; clicked => { root.close-report(); } }
-                            MButton { label: "打开所在文件夹"; primary: true; btn-w: 148px; clicked => { root.open-report-dir(); } }
+                            MButton { label: (I18n.en ? "Close" : "关闭"); btn-w: 88px; clicked => { root.close-report(); } }
+                            MButton { label: (I18n.en ? "Open containing folder" : "打开所在文件夹"); primary: true; btn-w: (I18n.en ? 192px : 148px); clicked => { root.open-report-dir(); } }
                         }
                     }
                 }
@@ -1726,9 +1731,9 @@ export component MainWindow inherits Window {
                         padding-top: 20px;
                         padding-bottom: 16px;
                         spacing: 10px;
-                        Text { text: "选择已安装的软件"; font-size: 18px; font-weight: 700; color: #111111; }
-                        Text { text: "从本机注册表与开始菜单快捷方式读取已安装程序（只读）；选中后会找到它的主程序 exe 分析依赖，不运行该程序、不联网。"; font-size: 12px; color: #777777; wrap: word-wrap; }
-                        MInput { text <=> root.diag-app-query; hint: "按名称 / 发行商筛选，例如：Steam、7-Zip、QQ"; changed(t) => { root.diag-app-query-changed(t); } }
+                        Text { text: (I18n.en ? "Choose an installed app" : "选择已安装的软件"); font-size: 18px; font-weight: 700; color: #111111; }
+                        Text { text: (I18n.en ? "Reads installed programs from the registry and Start Menu shortcuts (read-only). Selecting one locates its main exe and analyzes dependencies without running it or using the network." : "从本机注册表与开始菜单快捷方式读取已安装程序（只读）；选中后会找到它的主程序 exe 分析依赖，不运行该程序、不联网。"); font-size: 12px; color: #777777; wrap: word-wrap; }
+                        MInput { text <=> root.diag-app-query; hint: (I18n.en ? "Filter by name / publisher, e.g. Steam, 7-Zip, QQ" : "按名称 / 发行商筛选，例如：Steam、7-Zip、QQ"); changed(t) => { root.diag-app-query-changed(t); } }
                         if root.diag-app-rows.length == 0 : Rectangle {
                             vertical-stretch: 1;
                             VerticalLayout {
@@ -1763,7 +1768,7 @@ export component MainWindow inherits Window {
                                             Text { text: a.meta; font-size: 11px; color: #777777; overflow: elide; }
                                         }
                                         Text { text: a.path; font-size: 11px; color: #8a8a8a; width: 270px; vertical-alignment: center; overflow: elide; }
-                                        Text { text: "分析 →"; font-size: 12px; font-weight: 600; color: #111111; vertical-alignment: center; }
+                                        Text { text: (I18n.en ? "Analyze →" : "分析 →"); font-size: 12px; font-weight: 600; color: #111111; vertical-alignment: center; }
                                     }
                                 }
                             }
@@ -1772,7 +1777,7 @@ export component MainWindow inherits Window {
                             spacing: 10px;
                             if root.diag-app-rows.length > 0 : Text { text: root.diag-app-msg; font-size: 11px; color: #8a8a8a; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                             if root.diag-app-rows.length == 0 : Rectangle { horizontal-stretch: 1; }
-                            MButton { label: "关闭"; btn-w: 84px; btn-h: 32px; small: true; clicked => { root.close-diag-apps(); } }
+                            MButton { label: (I18n.en ? "Close" : "关闭"); btn-w: 84px; btn-h: 32px; small: true; clicked => { root.close-diag-apps(); } }
                         }
                     }
                 }

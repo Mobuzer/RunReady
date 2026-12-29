@@ -19,9 +19,34 @@
     <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
     <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="APP_LANG" Value="zh" Secure="yes" />
     <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" />
     <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
     <UIRef Id="WixUI_InstallDir" />
+
+    <!-- 安装时选择程序界面语言：zh / en；写入 HKLM 供程序启动时读取 -->
+    <UI>
+      <Dialog Id="LangDlg" Width="370" Height="270" Title="[ProductName]">
+        <Control Id="Title" Type="Text" X="15" Y="8" Width="330" Height="18" Transparent="yes" NoPrefix="yes" Text="选择界面语言 / Choose interface language" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="42" Width="370" Height="0" />
+        <Control Id="Body" Type="Text" X="25" Y="58" Width="320" Height="32" Text="请选择安装完成后程序面板的界面语言：&#xD;&#xA;Select the language for the app interface after installation:" />
+        <Control Id="LangGroup" Type="RadioButtonGroup" X="25" Y="100" Width="220" Height="60" Property="APP_LANG">
+          <RadioButtonGroup Property="APP_LANG">
+            <RadioButton Value="zh" X="0" Y="0" Width="200" Height="16" Text="简体中文" />
+            <RadioButton Value="en" X="0" Y="28" Width="200" Height="16" Text="English" />
+          </RadioButtonGroup>
+        </Control>
+        <Control Id="Next" Type="PushButton" X="250" Y="243" Width="56" Height="17" Default="yes" Text="下一步 / Next">
+          <Publish Event="NewDialog" Value="WelcomeDlg">APP_LANG</Publish>
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="取消 / Cancel">
+          <Publish Event="EndDialog" Value="Exit">1</Publish>
+        </Control>
+      </Dialog>
+    </UI>
+    <InstallUISequence>
+      <Show Dialog="LangDlg" Sequence="1" />
+    </InstallUISequence>
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
@@ -31,6 +56,7 @@
             <File Id="ReadmeFile" Source="$(var.StageDir)\README.md" />
             <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
             <RegistryValue Root="HKLM" Key="Software\RuntimeEnvAssistant" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
+            <RegistryValue Root="HKLM" Key="Software\RuntimeEnvAssistant" Name="Language" Type="string" Value="[APP_LANG]" />
           </Component>
           <Directory Id="RulesFolder" Name="rules">
             <Component Id="RulesFile" Guid="7363F6C6-3DB3-4103-9395-3E1F45D8BB1F" Win64="yes">
