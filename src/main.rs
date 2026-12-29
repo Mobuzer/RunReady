@@ -10,11 +10,13 @@ mod offline;
 mod report;
 mod rules;
 mod scan;
+mod settings;
 mod util;
 
 use chrono::Local;
 use model::*;
 use rules::Rules;
+use settings::Settings;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -154,10 +156,10 @@ fn sha256_of(path: &Path) -> String {
     hex::encode(h.finalize())
 }
 
-fn cache_rows(root: &Path) -> Vec<CacheRow> {
-    let base = install::downloads_dir(root);
+fn cache_rows(root: &Path, base: &Path) -> Vec<CacheRow> {
+    let _ = root;
     let mut out = Vec::new();
-    if let Ok(rd) = std::fs::read_dir(&base) {
+    if let Ok(rd) = std::fs::read_dir(base) {
         for e in rd.flatten() {
             if !e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
                 continue;
@@ -180,13 +182,52 @@ fn cache_rows(root: &Path) -> Vec<CacheRow> {
                         name: format!("{}\\{}", id_dir, if name.is_empty() { "file".to_string() } else { name }).into(),
                         size: format!("{:.1} MB", size as f64 / 1048576.0).into(),
                         hash: hash.into(),
-                        source: format!("data\\downloads\\{}\\{}", id_dir, f.file_name().to_string_lossy()).into(),
+                        source: format!("{}\\{}\\{}", base.to_string_lossy(), id_dir, f.file_name().to_string_lossy()).into(),
                     });
                 }
             }
         }
     }
     out
+}
+
+/// 把当前设置同步到设置页输入框与摘要文本
+fn sync_settings_inputs(ui: &MainWindow, s: &Settings, root: &Path) {
+    ui.set_settings_dir_input(s.download_dir.clone().into());
+    ui.set_settings_limit_input((if s.cache_limit_mb == 0 { "0".to_string() } else { s.cache_limit_mb.to_string() }).into());
+    ui.set_settings_proxy_input(s.proxy.clone().into());
+    ui.set_pref_summary(s.summary(root).into());
+}
+
+/// 按当前设置刷新离线缓存列表、占用与下载偏好摘要
+fn refresh_cache_ui(ui: &MainWindow, root: &Path, store: &Arc<Mutex<Settings>>) {
+    let s = store.lock().unwrap().clone();
+    let base = settings::downloads_dir(root, &s);
+    ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(root, &base))));
+    let mb = util::dir_size_mb(&base);
+    ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+    ui.set_pref_summary(s.summary(root).into());
+}
+
+/// 把安装过程中的进度文案归类为队列阶段标签
+fn queue_stage_of(msg: &str) -> &'static str {
+    if msg.contains("校验") {
+        "校验中"
+    } else if msg.contains("下载") {
+        "下载中"
+    } else if msg.contains("安装") {
+        "安装中"
+    } else {
+        "处理中"
+    }
+}
+
+fn push_queue_rows(ui_weak: &slint::Weak<MainWindow>, qrows: &Arc<Mutex<Vec<QueueRow>>>, headline: String) {
+    let snapshot = qrows.lock().map(|q| q.clone()).unwrap_or_default();
+    let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+        ui.set_queue_rows(ModelRc::new(VecModel::from(snapshot)));
+        ui.set_queue_headline(headline.into());
+    });
 }
 
 /// 全量扫描：内置七大类 + 用户自定义检测项（大类 7，只读）
@@ -558,7 +599,15 @@ fn open_batch_confirm(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Ru
 }
 
 /// 安装队列执行器：单条安装和批量安装共用（同一时间只允许一个安装器运行）
-fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanState>>, rules: Rules, root: PathBuf, ids: Vec<String>, batch: bool) {
+fn start_install_queue(
+    ui_weak: slint::Weak<MainWindow>,
+    state: Arc<Mutex<ScanState>>,
+    rules: Rules,
+    root: PathBuf,
+    ids: Vec<String>,
+    batch: bool,
+    settings_snapshot: Settings,
+) {
     let Some(ui) = ui_weak.upgrade() else { return };
     if ui.get_busy() {
         ui.set_status_text("已有安装任务在执行，请等待完成".into());
@@ -585,6 +634,13 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
     ui.set_queue_running(batch);
     ui.set_busy_text(if batch { format!("准备批量安装 {} 个组件…", ids.len()) } else { "准备安装…".to_string() }.into());
     ui.set_status_text(format!("正在准备安装：{}", names[0]).into());
+    // 初始化安装队列面板：所有条目先显示「排队中」
+    let init_rows: Vec<QueueRow> = names
+        .iter()
+        .map(|n| QueueRow { name: n.clone().into(), stage: "排队中".into(), tone: 0, detail: "等待开始".into() })
+        .collect();
+    ui.set_queue_rows(ModelRc::new(VecModel::from(init_rows)));
+    ui.set_queue_headline(if batch { format!("共 {} 项，等待开始", names.len()) } else { "等待开始".to_string() }.into());
 
     std::thread::spawn(move || {
         let total = ids.len();
@@ -595,26 +651,64 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
         let mut last_msg = String::new();
         let mut last_now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let mut new_items: Vec<Item> = items_snapshot.clone();
+        let base_dir = settings::downloads_dir(&root, &settings_snapshot);
+        let proxy = settings::effective_proxy(&settings_snapshot);
+        let qrows: Arc<Mutex<Vec<QueueRow>>> = Arc::new(Mutex::new(
+            names.iter().map(|n| QueueRow { name: n.clone().into(), stage: "排队中".into(), tone: 0, detail: "等待开始".into() }).collect(),
+        ));
 
         for (i, id) in ids.iter().enumerate() {
             if state.lock().unwrap().cancel {
                 skipped = total - i;
                 log_line(&root, &format!("[queue] 用户取消剩余 {} 项，从 {} 开始跳过", skipped, id));
+                if let Ok(mut q) = qrows.lock() {
+                    for row in q.iter_mut().skip(i) {
+                        row.stage = "已跳过".into();
+                        row.tone = 0;
+                        row.detail = "用户取消，未开始".into();
+                    }
+                }
                 break;
             }
             let name = names[i].clone();
             let ui_prog = ui_weak.clone();
             let prefix = if batch { format!("（{}/{}）{}：", i + 1, total, name) } else { String::new() };
+            let q_prog = qrows.clone();
+            let name_prog = name.clone();
+            let hl_prog = if batch { format!("（{}/{}）{}", i + 1, total, name) } else { name.clone() };
             let progress = move |msg: String| {
                 let m = format!("{}{}", prefix, msg);
+                let stage = queue_stage_of(&msg);
+                if let Ok(mut q) = q_prog.lock() {
+                    if let Some(row) = q.get_mut(i) {
+                        row.stage = stage.into();
+                        row.tone = 1;
+                        row.detail = msg.clone().into();
+                    }
+                }
+                let snapshot = q_prog.lock().map(|q| q.clone()).unwrap_or_default();
+                let m2 = m.clone();
+                let hl2 = hl_prog.clone();
                 let _ = ui_prog.upgrade_in_event_loop(move |ui| {
                     ui.set_busy_text(m.clone().into());
-                    ui.set_status_text(m.into());
+                    ui.set_status_text(m2.into());
+                    ui.set_queue_rows(ModelRc::new(VecModel::from(snapshot)));
+                    ui.set_queue_headline(hl2.into());
                 });
             };
-            let outcome = install::run_install(&root, &rules, id, &progress);
+            let _ = &name_prog;
+            push_queue_rows(&ui_weak, &qrows, if batch { format!("（{}/{}）{}", i + 1, total, name) } else { name.clone() });
+            let outcome = install::run_install(&root, &rules, id, &base_dir, proxy.as_deref(), &progress);
 
             // 安装后重新检测复验
+            if let Ok(mut q) = qrows.lock() {
+                if let Some(row) = q.get_mut(i) {
+                    row.stage = "复验中".into();
+                    row.tone = 1;
+                    row.detail = "正在重新检测复验…".into();
+                }
+            }
+            push_queue_rows(&ui_weak, &qrows, if batch { format!("（{}/{}）{}：正在重新检测复验…", i + 1, total, name) } else { format!("{}：正在重新检测复验…", name) });
             let _ = ui_weak.upgrade_in_event_loop(|ui| {
                 ui.set_busy_text("正在重新检测复验…".into());
             });
@@ -632,6 +726,28 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
             } else {
                 (false, format!("安装程序已结束，但复验仍未检测到该组件（可能未生效或需要重启）。{}", outcome.message))
             };
+            // 队列面板：写入最终阶段（成功 / 需重启 / 失败）
+            if let Ok(mut q) = qrows.lock() {
+                if let Some(row) = q.get_mut(i) {
+                    let (stage, tone) = if ok_flag {
+                        if outcome.reboot {
+                            ("需重启", 3)
+                        } else {
+                            ("成功", 3)
+                        }
+                    } else {
+                        ("失败", 2)
+                    };
+                    row.stage = stage.into();
+                    row.tone = tone;
+                    row.detail = msg.clone().into();
+                }
+            }
+            push_queue_rows(
+                &ui_weak,
+                &qrows,
+                format!("已处理 {}/{} · 成功 {} · 失败 {}", i + 1, total, ok_n + if ok_flag { 1 } else { 0 }, fail_n + if ok_flag { 0 } else { 1 }),
+            );
             log_line(&root, &format!("[install] {} 复验={} 结果={}", id, verified, msg));
             let detail = format!(
                 "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}",
@@ -679,7 +795,7 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
             });
         }
 
-        let final_msg = if batch {
+        let mut final_msg = if batch {
             if skipped > 0 {
                 format!("批量安装已取消：完成 {} 项（成功 {}，失败 {}），跳过 {} 项", done, ok_n, fail_n, skipped)
             } else {
@@ -688,11 +804,20 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
         } else {
             last_msg.clone()
         };
+        // 安装结束后按缓存上限清理最旧的缓存文件（只动下载缓存，不影响已安装的组件）
+        let (cache_removed, _) = settings::enforce_cache_limit(&root, &settings_snapshot);
+        if cache_removed > 0 {
+            final_msg.push_str(&format!("；已按缓存上限（{}）清理 {} 个最旧缓存文件", settings_snapshot.limit_summary(), cache_removed));
+        }
         log_line(&root, &format!("[queue] 结束：完成 {} 成功 {} 失败 {} 跳过 {} 结果={}", done, ok_n, fail_n, skipped, final_msg));
         let root2 = root.clone();
         let st_fin = state.clone();
         let ru_fin = rules.clone();
         let now_fin = last_now.clone();
+        let q_final = qrows.lock().map(|q| q.clone()).unwrap_or_default();
+        let q_headline = format!("共 {} 项 · 成功 {} · 失败 {} · 跳过 {}", total, ok_n, fail_n, skipped);
+        let base_fin = base_dir.clone();
+        let set_fin = settings_snapshot.clone();
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
             {
                 let mut s = st_fin.lock().unwrap();
@@ -702,15 +827,18 @@ fn start_install_queue(ui_weak: slint::Weak<MainWindow>, state: Arc<Mutex<ScanSt
             ui.set_busy(false);
             ui.set_queue_running(false);
             ui.set_busy_text("".into());
+            ui.set_queue_rows(ModelRc::new(VecModel::from(q_final)));
+            ui.set_queue_headline(q_headline.into());
             ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&new_items))));
             ui.set_summary_line(summary_line(&new_items).into());
             ui.set_last_scan_text(format!("上次扫描：{}", now_fin).into());
             ui.set_status_text(final_msg.clone().into());
             refresh_rows(&ui, &st_fin, &ru_fin);
             ui.set_history_rows(ModelRc::new(VecModel::from(history_rows(&root2))));
-            ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root2))));
-            let mb = util::dir_size_mb(&install::downloads_dir(&root2));
+            ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root2, &base_fin))));
+            let mb = util::dir_size_mb(&base_fin);
             ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+            ui.set_pref_summary(set_fin.summary(&root2).into());
         });
     });
 }
@@ -723,6 +851,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let rules = Rules::load(&root);
     prune_logs(&root);
     log_line(&root, "程序启动");
+    let settings_store: Arc<Mutex<Settings>> = Arc::new(Mutex::new(settings::load(&root)));
 
     let ui = MainWindow::new()?;
     let state: Arc<Mutex<ScanState>> = Arc::new(Mutex::new(ScanState::default()));
@@ -736,9 +865,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_summary_line(summary_line(&[]).into());
     ui.set_last_scan_text("尚未扫描".into());
     ui.set_history_rows(ModelRc::new(VecModel::from(history_rows(&root))));
-    ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root))));
-    let cache_mb = util::dir_size_mb(&install::downloads_dir(&root));
-    ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", cache_mb).into());
+    {
+        let s = settings_store.lock().unwrap().clone();
+        sync_settings_inputs(&ui, &s, &root);
+    }
+    refresh_cache_ui(&ui, &root, &settings_store);
     refresh_custom_ui(&ui, &root);
 
     // 上一次扫描缓存：先展示，再后台刷新
@@ -844,6 +975,27 @@ fn main() -> Result<(), slint::PlatformError> {
                             ui.set_queue_running(true);
                             ui.set_busy_text("（1/2）FFmpeg：正在执行安装（可能需要管理员授权）…".into());
                             ui.set_status_text("（1/2）FFmpeg：正在执行安装（可能需要管理员授权）…".into());
+                            let q = vec![
+                                QueueRow { name: "FFmpeg".into(), stage: "下载中".into(), tone: 1, detail: "下载中… 32.4 / 78.0 MB".into() },
+                                QueueRow { name: "ImageMagick".into(), stage: "排队中".into(), tone: 0, detail: "等待开始".into() },
+                            ];
+                            ui.set_queue_rows(ModelRc::new(VecModel::from(q)));
+                            ui.set_queue_headline("（1/2）FFmpeg".into());
+                        }
+                        // 调试用：REA_DEMO_QUEUE_DONE=1 展示队列各阶段样式（仅界面验收，不启动安装）
+                        if std::env::var("REA_DEMO_QUEUE_DONE").is_ok() {
+                            let q = vec![
+                                QueueRow { name: "7-Zip".into(), stage: "成功".into(), tone: 3, detail: "安装完成，复验通过：7-Zip 已检测到。".into() },
+                                QueueRow { name: "FFmpeg".into(), stage: "下载中".into(), tone: 1, detail: "正在从官方域名 github.com 下载…".into() },
+                                QueueRow { name: "ImageMagick".into(), stage: "校验中".into(), tone: 1, detail: "正在校验数字签名（Authenticode）…".into() },
+                                QueueRow { name: ".NET 8 Desktop".into(), stage: "安装中".into(), tone: 1, detail: "正在执行安装（可能需要管理员授权）…".into() },
+                                QueueRow { name: "NetFx3".into(), stage: "需重启".into(), tone: 3, detail: "安装程序已结束，复验需要重启后确认。".into() },
+                                QueueRow { name: "Python 3.12".into(), stage: "失败".into(), tone: 2, detail: "下载不完整，已删除".into() },
+                                QueueRow { name: "Node.js".into(), stage: "排队中".into(), tone: 0, detail: "等待开始".into() },
+                                QueueRow { name: "Git".into(), stage: "已跳过".into(), tone: 0, detail: "用户取消，未开始".into() },
+                            ];
+                            ui.set_queue_rows(ModelRc::new(VecModel::from(q)));
+                            ui.set_queue_headline("共 8 项 · 成功 1 · 失败 1 · 跳过 2".into());
                         }
                     }
                     if std::env::var("REA_DEMO_EXPORT").is_ok() {
@@ -976,6 +1128,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let state = state.clone();
         let rules = rules.clone();
         let root = root.clone();
+        let settings_store_ok = settings_store.clone();
         ui.on_confirm_yes(move |idx| {
             let Some(ui) = ui_weak.upgrade() else { return };
             ui.set_confirm_open(false);
@@ -993,7 +1146,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     (false, id.into_iter().collect::<Vec<_>>())
                 }
             };
-            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, batch);
+            let set_snapshot = settings_store_ok.lock().unwrap().clone();
+            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, batch, set_snapshot);
         });
     }
 
@@ -1202,14 +1356,16 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         let root = root.clone();
+        let settings_store = settings_store.clone();
         ui.on_open_page(move |p| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if p == 2 {
                 ui.set_history_rows(ModelRc::new(VecModel::from(history_rows(&root))));
             } else if p == 3 {
-                ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root))));
-                let mb = util::dir_size_mb(&install::downloads_dir(&root));
-                ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
+                refresh_cache_ui(&ui, &root, &settings_store);
+            } else if p == 4 {
+                let s = settings_store.lock().unwrap().clone();
+                sync_settings_inputs(&ui, &s, &root);
             }
             ui.set_page(p);
         });
@@ -1247,8 +1403,10 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     {
         let root = root.clone();
+        let settings_store = settings_store.clone();
         ui.on_open_cache_dir(move || {
-            let d = install::downloads_dir(&root);
+            let s = settings_store.lock().unwrap().clone();
+            let d = settings::downloads_dir(&root, &s);
             let _ = std::fs::create_dir_all(&d);
             util::open_dir(&d);
         });
@@ -1264,9 +1422,11 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let ui_weak = ui.as_weak();
         let root = root.clone();
+        let settings_store = settings_store.clone();
         ui.on_clear_cache(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            let d = install::downloads_dir(&root);
+            let s = settings_store.lock().unwrap().clone();
+            let d = settings::downloads_dir(&root, &s);
             let mut removed = 0;
             if let Ok(rd) = std::fs::read_dir(&d) {
                 for e in rd.flatten() {
@@ -1275,10 +1435,10 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             }
-            log_line(&root, &format!("[cache] 清理缓存，删除 {} 项", removed));
-            ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root))));
-            ui.set_cache_size_text("下载缓存占用 0.0 MB".into());
-            ui.set_status_text(format!("已清理下载缓存（{} 项）", removed).into());
+            log_line(&root, &format!("[cache] 清理缓存 {}（删除 {} 项）", d.display(), removed));
+            refresh_cache_ui(&ui, &root, &settings_store);
+            ui.set_settings_msg(format!("已清理下载缓存（{} 项）", removed).into());
+            ui.set_status_text(format!("已清理下载缓存（{} 项）：{}", removed, d.display()).into());
         });
     }
 
@@ -1287,6 +1447,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let root = root.clone();
         let rules = rules.clone();
+        let settings_store = settings_store.clone();
         ui.on_export_offline(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() {
@@ -1298,9 +1459,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui_weak = ui_weak.clone();
             let root = root.clone();
             let rules = rules.clone();
+            let set_snapshot = settings_store.lock().unwrap().clone();
             std::thread::spawn(move || {
                 let res = match util::pick_folder("选择导出离线包的文件夹（会生成 manifest.json 和各组件子目录）") {
-                    Some(dir) => offline::export_offline(&root, &rules, Path::new(&dir)),
+                    Some(dir) => offline::export_offline(&root, &rules, &set_snapshot, Path::new(&dir)),
                     None => Err("已取消导出离线包".to_string()),
                 };
                 let (msg, ok) = match res {
@@ -1322,6 +1484,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let root = root.clone();
         let rules = rules.clone();
+        let settings_store = settings_store.clone();
         ui.on_import_offline(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() {
@@ -1333,9 +1496,10 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui_weak = ui_weak.clone();
             let root = root.clone();
             let rules = rules.clone();
+            let set_snapshot = settings_store.lock().unwrap().clone();
             std::thread::spawn(move || {
                 let res = match util::pick_folder("选择离线包所在文件夹（里面应有 manifest.json）") {
-                    Some(dir) => offline::import_offline(&root, &rules, Path::new(&dir)),
+                    Some(dir) => offline::import_offline(&root, &rules, &set_snapshot, Path::new(&dir)),
                     None => Err("已取消导入离线包".to_string()),
                 };
                 let (msg, ok) = match res {
@@ -1343,17 +1507,119 @@ fn main() -> Result<(), slint::PlatformError> {
                     Err(e) => (e, false),
                 };
                 let root3 = root.clone();
+                let st_fin = set_snapshot.clone();
                 let _ = ui_weak.upgrade_in_event_loop(move |ui| {
                     ui.set_busy(false);
                     ui.set_busy_text("".into());
                     ui.set_status_text(msg.clone().into());
                     if ok {
-                        ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root3))));
-                        let mb = util::dir_size_mb(&install::downloads_dir(&root3));
+                        let base = settings::downloads_dir(&root3, &st_fin);
+                        ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&root3, &base))));
+                        let mb = util::dir_size_mb(&base);
                         ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
                     }
                 });
             });
+        });
+    }
+
+    // 回调：清空安装队列面板记录
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_clear_queue(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                if ui.get_busy() {
+                    return;
+                }
+                ui.set_queue_rows(ModelRc::new(VecModel::from(Vec::<QueueRow>::new())));
+                ui.set_queue_headline("".into());
+            }
+        });
+    }
+
+    // 回调：保存偏好设置（下载目录 / 缓存上限 / 代理）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        ui.on_save_settings(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_settings_msg("有任务在执行，请稍候再保存".into());
+                return;
+            }
+            let dir = match settings::normalize_download_dir(&ui.get_settings_dir_input()) {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.set_settings_msg(e.clone().into());
+                    ui.set_status_text(format!("设置未保存：{}", e).into());
+                    return;
+                }
+            };
+            let limit = match settings::validate_limit(&ui.get_settings_limit_input()) {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.set_settings_msg(e.clone().into());
+                    ui.set_status_text(format!("设置未保存：{}", e).into());
+                    return;
+                }
+            };
+            let proxy = match settings::validate_proxy(&ui.get_settings_proxy_input()) {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.set_settings_msg(e.clone().into());
+                    ui.set_status_text(format!("设置未保存：{}", e).into());
+                    return;
+                }
+            };
+            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy };
+            if let Err(e) = settings::save(&root, &ns) {
+                ui.set_settings_msg(e.clone().into());
+                ui.set_status_text(format!("设置未保存：{}", e).into());
+                return;
+            }
+            *settings_store.lock().unwrap() = ns.clone();
+            sync_settings_inputs(&ui, &ns, &root);
+            let (removed, _) = settings::enforce_cache_limit(&root, &ns);
+            refresh_cache_ui(&ui, &root, &settings_store);
+            let base = settings::downloads_dir(&root, &ns);
+            log_line(
+                &root,
+                &format!("[settings] 保存：下载目录={} 缓存上限={} 代理={}", base.display(), ns.limit_summary(), ns.proxy_summary()),
+            );
+            let msg = if removed > 0 {
+                format!("已保存设置（按新上限清理了 {} 个最旧缓存文件）", removed)
+            } else {
+                "已保存设置".to_string()
+            };
+            ui.set_settings_msg(msg.clone().into());
+            ui.set_status_text(format!("{}：缓存目录 {} · 上限 {} · 代理 {}", msg, base.display(), ns.limit_summary(), ns.proxy_summary()).into());
+        });
+    }
+
+    // 回调：恢复默认偏好设置
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        ui.on_reset_settings(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_settings_msg("有任务在执行，请稍候再恢复默认".into());
+                return;
+            }
+            let ns = Settings::default();
+            if let Err(e) = settings::save(&root, &ns) {
+                ui.set_settings_msg(e.clone().into());
+                ui.set_status_text(format!("恢复默认失败：{}", e).into());
+                return;
+            }
+            *settings_store.lock().unwrap() = ns.clone();
+            sync_settings_inputs(&ui, &ns, &root);
+            refresh_cache_ui(&ui, &root, &settings_store);
+            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统）");
+            ui.set_settings_msg("已恢复默认设置".into());
+            ui.set_status_text("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统".into());
         });
     }
 
@@ -1378,17 +1644,22 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 调试用：REA_DEMO_OFFLINE_EXPORT=<目录> 启动时直接导出离线包；REA_DEMO_OFFLINE_IMPORT=<目录> 直接导入离线包
     if let Ok(dir) = std::env::var("REA_DEMO_OFFLINE_EXPORT") {
-        match offline::export_offline(&resolve_root(), &rules, Path::new(dir.trim())) {
+        let r = resolve_root();
+        let s = settings::load(&r);
+        match offline::export_offline(&r, &rules, &s, Path::new(dir.trim())) {
             Ok(m) => ui.set_status_text(m.into()),
             Err(e) => ui.set_status_text(format!("导出失败：{}", e).into()),
         }
     }
     if let Ok(dir) = std::env::var("REA_DEMO_OFFLINE_IMPORT") {
-        match offline::import_offline(&resolve_root(), &rules, Path::new(dir.trim())) {
+        let r = resolve_root();
+        let s = settings::load(&r);
+        match offline::import_offline(&r, &rules, &s, Path::new(dir.trim())) {
             Ok(m) => {
                 ui.set_status_text(m.into());
-                ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&resolve_root()))));
-                let mb = util::dir_size_mb(&install::downloads_dir(&resolve_root()));
+                let base = settings::downloads_dir(&r, &s);
+                ui.set_cache_rows(ModelRc::new(VecModel::from(cache_rows(&r, &base))));
+                let mb = util::dir_size_mb(&base);
                 ui.set_cache_size_text(format!("下载缓存占用 {:.1} MB", mb).into());
             }
             Err(e) => ui.set_status_text(format!("导入失败：{}", e).into()),

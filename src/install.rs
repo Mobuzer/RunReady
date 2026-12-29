@@ -22,6 +22,8 @@ impl Outcome {
     }
 }
 
+/// 默认下载缓存目录（未设置自定义下载目录时使用）
+#[allow(dead_code)]
 pub fn downloads_dir(root: &Path) -> PathBuf {
     root.join("data").join("downloads")
 }
@@ -40,15 +42,20 @@ pub fn sha256_file(path: &Path) -> std::io::Result<String> {
     Ok(hex::encode(h.finalize()))
 }
 
-fn download(url: &str, dest: &Path, progress: &dyn Fn(String)) -> Result<(), String> {
+fn download(url: &str, dest: &Path, proxy: Option<&str>, progress: &dyn Fn(String)) -> Result<(), String> {
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("创建下载目录失败：{}", e))?;
     }
     let tmp = dest.with_extension("part");
-    let resp = ureq::AgentBuilder::new()
+    let mut agent = ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(20))
         .timeout_read(Duration::from_secs(120))
-        .user_agent("RuntimeEnvAssistant/0.1")
+        .user_agent("RuntimeEnvAssistant/0.1");
+    if let Some(p) = proxy {
+        let pr = ureq::Proxy::new(p).map_err(|e| format!("代理地址无效（{}）：{}", p, e))?;
+        agent = agent.proxy(pr);
+    }
+    let resp = agent
         .build()
         .get(url)
         .call()
@@ -176,7 +183,7 @@ fn run_direct(file: &str, args: &[String]) -> Result<i32, String> {
     Ok(st.code().unwrap_or(-1))
 }
 
-pub fn run_install(root: &Path, rules: &Rules, id: &str, progress: &dyn Fn(String)) -> Outcome {
+pub fn run_install(root: &Path, rules: &Rules, id: &str, base_dir: &Path, proxy: Option<&str>, progress: &dyn Fn(String)) -> Outcome {
     let Some(rule) = rules.get(id) else {
         return Outcome::fail("规则库中没有该组件的安装信息，无法自动安装");
     };
@@ -197,7 +204,7 @@ pub fn run_install(root: &Path, rules: &Rules, id: &str, progress: &dyn Fn(Strin
             Err(e) => return Outcome::fail(e),
         };
         source = format!("{}（{}）", rule.url, host);
-        let dir = downloads_dir(root).join(id);
+        let dir = base_dir.join(id);
         let file = dir.join(url_file_name(&rule.url));
         let mut need_dl = true;
 
@@ -218,7 +225,7 @@ pub fn run_install(root: &Path, rules: &Rules, id: &str, progress: &dyn Fn(Strin
         if need_dl {
             progress(format!("正在从官方域名 {} 下载…", host));
             crate::log_line(root, &format!("[install] 下载 {} → {}", rule.url, file.display()));
-            if let Err(e) = download(&rule.url, &file, progress) {
+            if let Err(e) = download(&rule.url, &file, proxy, progress) {
                 crate::log_line(root, &format!("[install] 下载失败：{}", e));
                 return Outcome::fail(e);
             }

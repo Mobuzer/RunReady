@@ -63,6 +63,13 @@ export struct CustomRow {
     tone: int,
 }
 
+export struct QueueRow {
+    name: string,
+    stage: string,
+    tone: int,
+    detail: string,
+}
+
 // ───────────── 基础组件（黑白极简） ─────────────
 
 component MButton inherits Rectangle {
@@ -482,6 +489,17 @@ export component MainWindow inherits Window {
     in-out property <string> custom-placeholder: "例如：D:\\Tools\\app.exe（或只填 app.exe 从 PATH 查找）";
     in-out property <string> custom-btn-label: "自定义检测项";
 
+    // 安装队列面板（排队中 / 下载中 / 校验中 / 安装中 / 复验中 / 成功 / 失败 / 需重启 / 已跳过）
+    in-out property <[QueueRow]> queue-rows;
+    in-out property <string> queue-headline;
+
+    // 偏好设置（仅保存在 data\settings.json）
+    in-out property <string> settings-dir-input;
+    in-out property <string> settings-limit-input;
+    in-out property <string> settings-proxy-input;
+    in-out property <string> settings-msg;
+    in-out property <string> pref-summary;
+
     callback scan-clicked();
     callback open-cat(int);
     callback go-home();
@@ -510,6 +528,9 @@ export component MainWindow inherits Window {
     callback add-custom();
     callback remove-custom(string);
     callback set-custom-kind(int);
+    callback clear-queue();
+    callback save-settings();
+    callback reset-settings();
 
     VerticalLayout {
         // 顶部栏
@@ -593,6 +614,46 @@ export component MainWindow inherits Window {
                         btn-h: 28px;
                         small: true;
                         clicked => { root.cancel-queue(); }
+                    }
+                }
+            }
+
+            if root.queue-rows.length > 0 : Rectangle {
+                height: Math.min(root.queue-rows.length * 34px + 70px, 372px);
+                border-radius: 10px;
+                background: #ffffff;
+                border-width: 1px;
+                border-color: #e6e6e6;
+                VerticalLayout {
+                    padding-left: 16px;
+                    padding-right: 12px;
+                    padding-top: 10px;
+                    padding-bottom: 10px;
+                    spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        height: 28px;
+                        Text { text: "安装队列"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                        Text { text: root.queue-headline; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        MButton { label: "清空记录"; btn-w: 84px; btn-h: 26px; small: true; disabled: root.busy; clicked => { root.clear-queue(); } }
+                    }
+                    ScrollView {
+                        vertical-stretch: 1;
+                        width: 100%;
+                        VerticalLayout {
+                            spacing: 5px;
+                            alignment: start;
+                            for q in root.queue-rows : HorizontalLayout {
+                                height: 28px;
+                                spacing: 10px;
+                                Text { text: q.name; font-size: 13px; color: #111111; width: 170px; overflow: elide; vertical-alignment: center; }
+                                VerticalLayout {
+                                    alignment: center;
+                                    StatusTag { label: q.stage; tone: q.tone; tag-w: 64px; }
+                                }
+                                Text { text: q.detail; font-size: 12px; color: #777777; horizontal-stretch: 1; overflow: elide; vertical-alignment: center; }
+                            }
+                        }
                     }
                 }
             }
@@ -895,6 +956,35 @@ export component MainWindow inherits Window {
                             KVRow { k: "规则库"; v: root.rules-version; }
                             KVRow { k: "数据目录"; v: root.data-dir; }
                             KVRow { k: "下载缓存"; v: root.cache-size-text; }
+                            KVRow { k: "下载偏好"; v: root.pref-summary; }
+                        }
+                    }
+                    Rectangle {
+                        border-radius: 12px;
+                        border-width: 1px;
+                        border-color: #e6e6e6;
+                        background: #ffffff;
+                        VerticalLayout {
+                            padding-left: 18px;
+                            padding-right: 18px;
+                            padding-top: 16px;
+                            padding-bottom: 16px;
+                            spacing: 9px;
+                            Text { text: "偏好设置"; font-size: 14px; font-weight: 700; color: #111111; }
+                            Text { text: "仅保存在本机 data\\settings.json，只影响本工具的下载与缓存，不改动任何系统设置。"; font-size: 12px; color: #8a8a8a; }
+                            Text { text: "下载目录（留空 = 默认 data\\downloads；缓存和离线包都使用这个目录）"; font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-dir-input; hint: "例如 D:\\RuntimeCache\\downloads；留空使用默认目录"; }
+                            Text { text: "缓存上限（MB，填 0 表示不限制；超出后按最旧优先清理下载缓存）"; font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-limit-input; hint: "默认 2048 MB"; }
+                            Text { text: "代理（留空 = 跟随系统代理；也可填 http://127.0.0.1:7890）"; font-size: 12px; color: #444444; }
+                            MInput { text <=> root.settings-proxy-input; hint: "留空跟随系统，或 http://127.0.0.1:7890"; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                height: 34px;
+                                MButton { label: "保存设置"; primary: true; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.save-settings(); } }
+                                MButton { label: "恢复默认"; btn-w: 104px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.reset-settings(); } }
+                                Text { text: root.settings-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            }
                         }
                     }
                     Rectangle {

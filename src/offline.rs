@@ -2,7 +2,7 @@
 //! 在离线机器上导入时逐项校验：条目是否在规则库、URL 是否仍在白名单、文件名是否符合官方地址、
 //! SHA-256 是否与清单一致、Authenticode 签名主体是否匹配；任一不通过就拒绝使用。
 
-use crate::install::{downloads_dir, sha256_file, verify_signature};
+use crate::install::{sha256_file, verify_signature};
 use crate::rules::Rules;
 use crate::util::*;
 use chrono::Local;
@@ -32,8 +32,8 @@ pub struct Manifest {
 }
 
 /// 导出：把缓存里的安装包复制到 dest，并生成 manifest.json
-pub fn export_offline(root: &Path, rules: &Rules, dest: &Path) -> Result<String, String> {
-    let base = downloads_dir(root);
+pub fn export_offline(root: &Path, rules: &Rules, settings: &crate::settings::Settings, dest: &Path) -> Result<String, String> {
+    let base = crate::settings::downloads_dir(root, settings);
     // 从扫描缓存里补上架构信息（可缺省）
     #[derive(Deserialize)]
     struct CacheItem {
@@ -120,7 +120,7 @@ pub fn export_offline(root: &Path, rules: &Rules, dest: &Path) -> Result<String,
 }
 
 /// 导入：从 src 读取 manifest.json，逐项校验后写入 data\downloads\{id}\
-pub fn import_offline(root: &Path, rules: &Rules, src: &Path) -> Result<String, String> {
+pub fn import_offline(root: &Path, rules: &Rules, settings: &crate::settings::Settings, src: &Path) -> Result<String, String> {
     let mpath = src.join("manifest.json");
     let text = std::fs::read_to_string(&mpath).map_err(|e| format!("读取 manifest.json 失败：{}（请选择离线包所在文件夹）", e))?;
     let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("manifest.json 格式不正确：{}", e))?;
@@ -130,7 +130,7 @@ pub fn import_offline(root: &Path, rules: &Rules, src: &Path) -> Result<String, 
     if manifest.items.is_empty() {
         return Err("离线包清单里没有任何组件".to_string());
     }
-    let base = downloads_dir(root);
+    let base = crate::settings::downloads_dir(root, settings);
     let mut ok_n = 0usize;
     let mut errors: Vec<String> = Vec::new();
     for it in &manifest.items {
