@@ -14,6 +14,7 @@ mod rules;
 mod rule_update;
 mod scan;
 mod settings;
+mod tray;
 mod util;
 
 use chrono::Local;
@@ -53,10 +54,36 @@ pub fn log_line(root: &Path, msg: &str) {
     }
 }
 
-/// 程序根目录：优先 exe 所在目录（绿色便携），开发时回退到 cargo 工作目录
+/// exe 位于 Program Files 下（如 MSI 安装版）时，数据与日志改存到 %LOCALAPPDATA%\RuntimeEnvAssistant，避免普通权限无法写入
+fn under_program_files(dir: &Path) -> bool {
+    let d = dir.to_string_lossy().replace('/', "\\").to_lowercase();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "ProgramW6432"] {
+        if let Ok(v) = std::env::var(var) {
+            let p = v.trim().trim_end_matches('\\').replace('/', "\\").to_lowercase();
+            if !p.is_empty() && (d == p || d.starts_with(&format!("{}\\", p))) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn local_appdata_root() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA")?;
+    let dir = PathBuf::from(base).join("RuntimeEnvAssistant");
+    let _ = std::fs::create_dir_all(&dir);
+    Some(dir)
+}
+
+/// 程序根目录：绿色便携优先 exe 所在目录；Program Files 安装版回退到 %LOCALAPPDATA%\RuntimeEnvAssistant
 fn resolve_root() -> PathBuf {
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
+            if under_program_files(dir) {
+                if let Some(r) = local_appdata_root() {
+                    return r;
+                }
+            }
             if dir.join("rules").join("components.json").is_file() || dir.join("data").is_dir() {
                 return dir.to_path_buf();
             }
@@ -199,6 +226,7 @@ fn sync_settings_inputs(ui: &MainWindow, s: &Settings, root: &Path) {
     ui.set_settings_dir_input(s.download_dir.clone().into());
     ui.set_settings_limit_input((if s.cache_limit_mb == 0 { "0".to_string() } else { s.cache_limit_mb.to_string() }).into());
     ui.set_settings_proxy_input(s.proxy.clone().into());
+    ui.set_rules_feed_input(s.rule_feed_url.clone().into());
     ui.set_pref_summary(s.summary(root).into());
 }
 
@@ -263,7 +291,7 @@ fn apply_rule_preview_ui(ui: &MainWindow, u: &rule_update::VerifiedUpdate) {
 }
 
 /// 把软件诊断结果写入界面（关联当前扫描条目状态）
-fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item]) {
+fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item], rules: &Rules) {
     let rows: Vec<DiagRow> = res
         .imports
         .iter()
@@ -313,7 +341,6 @@ fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item]) {
     // 「这个软件需要什么」：按导入表映射到的组件去重，并对照当前扫描状态
     let mut needs: Vec<DiagNeed> = Vec::new();
     let mut seen_ids: Vec<String> = Vec::new();
-    let rules_tmp = Rules::embedded();
     for imp in &res.imports {
         if imp.item_id.is_empty() || seen_ids.contains(&imp.item_id) {
             continue;
@@ -330,7 +357,7 @@ fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item]) {
                 }
                 Status::Unknown => "只读/说明类条目，无法自动判断，请看组件详情".to_string(),
             };
-            let tk = tier_key_for(&rules_tmp, &it.id);
+            let tk = tier_key_for(rules, &it.id);
             let tier_note = match tier_short(tk) {
                 "常用" => "常用推荐",
                 "特定" => "仅特定软件需要",
@@ -576,6 +603,7 @@ fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &s
             3 => i.status == Status::Unknown,
             4 => i.status == Status::Outdated,
             5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
+            6 => tier_key_for(rules, &i.id) == "common",
             _ => true,
         })
         .map(|(idx, i)| {
@@ -691,7 +719,7 @@ fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
         .into(),
     );
     ui.set_home_need_all_btn(if missing > 0 { format!("查看全部缺失（{}）", missing) } else { "查看全部组件".to_string() }.into());
-    ui.set_home_need_common_btn(if cm > 0 { format!("只看常用缺失（{}）", cm) } else { "常用推荐已齐".to_string() }.into());
+    ui.set_home_need_common_btn(if cm > 0 { format!("只看常用缺失（{}）", cm) } else { "查看常用推荐".to_string() }.into());
 }
 
 /// 清理失效勾选并刷新底部批量操作条的文案
@@ -1267,7 +1295,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         match diag::analyze(Path::new(p)) {
                             Ok(r) => {
                                 let items_now = st.lock().unwrap().items.clone();
-                                apply_diag_result(&ui, &r, &items_now);
+                                let rules_now = Rules::load(&resolve_root());
+                                apply_diag_result(&ui, &r, &items_now, &rules_now);
                             }
                             Err(e) => {
                                 ui.set_diag_msg(e.into());
@@ -1290,7 +1319,8 @@ fn main() -> Result<(), slint::PlatformError> {
                         if let Some(a) = apps.iter().find(|a| a.name.to_lowercase().contains(&kw)) {
                             if let Ok(r) = diag::analyze(Path::new(&a.path)) {
                                 let items_now = st.lock().unwrap().items.clone();
-                                apply_diag_result(&ui, &r, &items_now);
+                                let rules_now = Rules::load(&resolve_root());
+                                apply_diag_result(&ui, &r, &items_now, &rules_now);
                                 *diag_apps_ui.lock().unwrap() = apps;
                             }
                         }
@@ -1456,15 +1486,27 @@ fn main() -> Result<(), slint::PlatformError> {
             if ui.get_busy() || ui.get_scanning() {
                 return;
             }
+            let has_pending = {
+                let s = state.lock().unwrap();
+                s.items.iter().any(|i| {
+                    tier_key_for(&rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated)
+                })
+            };
+            let filter = if has_pending { 5 } else { 6 };
             {
                 let mut s = state.lock().unwrap();
                 s.current_cat = 0;
-                s.filter = 5;
+                s.filter = filter;
             }
             ui.set_current_cat(0);
-            ui.set_filter(5);
-            ui.set_cat_title("常用推荐 · 待补项（跨七大类）".into());
-            ui.set_cat_desc("只列出常用推荐档位里缺失或可更新的项；这类组件大多数电脑都需要，建议优先补齐".into());
+            ui.set_filter(filter);
+            if has_pending {
+                ui.set_cat_title("常用推荐 · 待补项（跨七大类）".into());
+                ui.set_cat_desc("只列出常用推荐档位里缺失或可更新的项；这类组件大多数电脑都需要，建议优先补齐".into());
+            } else {
+                ui.set_cat_title("常用推荐 · 全部（跨七大类）".into());
+                ui.set_cat_desc("常用推荐档位目前都已安装或正常；这里仍可查看这 7 项的版本与检测依据".into());
+            }
             ui.set_page(1);
             refresh_rows(&ui, &state, &rules);
         });
@@ -1949,7 +1991,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     match res {
                         Ok(r) => {
                             let items = st.lock().unwrap().items.clone();
-                            apply_diag_result(&ui, &r, &items);
+                            let rules_now = Rules::load(&resolve_root());
+                            apply_diag_result(&ui, &r, &items, &rules_now);
                             log_line(&resolve_root(), &format!("[diag] 分析 {}：{}", r.path, r.summary));
                             ui.set_diag_msg("".into());
                             ui.set_status_text(format!("软件诊断完成：{}", r.summary).into());
@@ -2081,7 +2124,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     match res {
                         Ok(r) => {
                             let items = st.lock().unwrap().items.clone();
-                            apply_diag_result(&ui, &r, &items);
+                            let rules_now = Rules::load(&resolve_root());
+                            apply_diag_result(&ui, &r, &items, &rules_now);
                             log_line(&resolve_root(), &format!("[diag] 已安装软件分析 {}（{}）：{}", app.name, r.path, r.summary));
                             ui.set_diag_msg("".into());
                             ui.set_status_text(format!("软件诊断完成：{} — {}", app.name, r.summary).into());
@@ -2145,7 +2189,15 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
             };
-            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy };
+            let feed = match settings::validate_rule_feed_url(&ui.get_rules_feed_input()) {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.set_settings_msg(e.clone().into());
+                    ui.set_status_text(format!("设置未保存：{}", e).into());
+                    return;
+                }
+            };
+            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy, rule_feed_url: feed };
             if let Err(e) = settings::save(&root, &ns) {
                 ui.set_settings_msg(e.clone().into());
                 ui.set_status_text(format!("设置未保存：{}", e).into());
@@ -2190,9 +2242,9 @@ fn main() -> Result<(), slint::PlatformError> {
             *settings_store.lock().unwrap() = ns.clone();
             sync_settings_inputs(&ui, &ns, &root);
             refresh_cache_ui(&ui, &root, &settings_store);
-            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统）");
+            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统，规则更新源=未配置）");
             ui.set_settings_msg("已恢复默认设置".into());
-            ui.set_status_text("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统".into());
+            ui.set_status_text("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统 · 规则更新源未配置".into());
         });
     }
 
@@ -2255,6 +2307,105 @@ fn main() -> Result<(), slint::PlatformError> {
                             *pending.lock().unwrap() = None;
                             ui.set_rules_msg(e.clone().into());
                             ui.set_status_text(format!("规则库更新未应用：{}", e).into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // 回调：从已配置的更新源在线检查规则库更新（仅 HTTPS；拉取 → 验签 → 预览，不自动应用）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let pending = pending_rule_update.clone();
+        let settings_store = settings_store.clone();
+        ui.on_check_rule_online(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_rules_msg("有任务在执行，请稍候再检查".into());
+                return;
+            }
+            let url = match settings::validate_rule_feed_url(&ui.get_rules_feed_input()) {
+                Ok(v) => v,
+                Err(e) => {
+                    ui.set_rules_msg(e.clone().into());
+                    ui.set_status_text(format!("规则库检查未执行：{}", e).into());
+                    return;
+                }
+            };
+            if url.is_empty() {
+                let msg = "请先填写规则更新源（HTTPS 直链），或使用「导入规则更新包」";
+                ui.set_rules_msg(msg.into());
+                ui.set_status_text(msg.into());
+                return;
+            }
+            let mut ns = settings_store.lock().unwrap().clone();
+            ns.rule_feed_url = url.clone();
+            if let Err(e) = settings::save(&root, &ns) {
+                ui.set_rules_msg(format!("保存更新源失败：{}", e).into());
+                return;
+            }
+            *settings_store.lock().unwrap() = ns.clone();
+            let proxy = settings::effective_proxy(&ns);
+            ui.set_busy(true);
+            ui.set_busy_text("正在检查规则库更新…".into());
+            ui.set_rules_msg("正在连接更新源并校验签名…".into());
+            ui.set_status_text("规则库在线检查：正在获取更新包…".into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let pending = pending.clone();
+            std::thread::spawn(move || {
+                let res = match rule_update::fetch_feed(&url, proxy.as_deref()) {
+                    Ok(bytes) => {
+                        let cur = Rules::load(&root);
+                        match rule_update::verify_and_prepare(&cur, &bytes) {
+                            Ok(u) => {
+                                log_line(
+                                    &root,
+                                    &format!(
+                                        "[rules] 在线更新源校验通过：{} → {}（变更 {} 新增 {} 移除 {}，来源 {}）",
+                                        u.preview.old_version, u.preview.new_version, u.preview.changed.len(), u.preview.added.len(), u.preview.removed.len(), url
+                                    ),
+                                );
+                                Ok(u)
+                            }
+                            Err(e) => {
+                                log_line(&root, &format!("[rules] 在线更新包被拒绝（{}）：{}", url, e));
+                                Err(e)
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        log_line(&root, &format!("[rules] 在线检查失败（{}）：{}", url, e));
+                        Err(e)
+                    }
+                };
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_busy(false);
+                    ui.set_busy_text("".into());
+                    match res {
+                        Ok(u) => {
+                            if u.preview.new_version == u.preview.old_version {
+                                *pending.lock().unwrap() = None;
+                                ui.set_rules_has_preview(false);
+                                ui.set_rules_preview_title("".into());
+                                ui.set_rules_preview_text("".into());
+                                let msg = format!("当前已是最新规则库 v{}（更新源版本相同）", u.preview.old_version);
+                                ui.set_rules_msg(msg.clone().into());
+                                ui.set_status_text(format!("规则库检查完成：{}", msg).into());
+                            } else {
+                                *pending.lock().unwrap() = Some(u.clone());
+                                apply_rule_preview_ui(&ui, &u);
+                                ui.set_rules_msg("在线更新已通过验签，请核对下方变更后确认应用".into());
+                                ui.set_status_text(format!("发现规则库新版本：v{} → v{}，等待确认", u.preview.old_version, u.preview.new_version).into());
+                            }
+                        }
+                        Err(e) => {
+                            ui.set_rules_has_preview(false);
+                            *pending.lock().unwrap() = None;
+                            ui.set_rules_msg(e.clone().into());
+                            ui.set_status_text(format!("规则库检查未完成：{}", e).into());
                         }
                     }
                 });
@@ -2357,6 +2508,42 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.show()?;
 
+    // 系统托盘图标：关闭窗口只隐藏到托盘；托盘双击恢复窗口，右键菜单可真正退出
+    // 注意：Timer 必须存活到事件循环结束，因此变量放在 main 函数作用域而不是临时块里
+    let (tray, tray_rx) = tray::spawn();
+    let tray_for_close = tray.clone();
+    let root_for_close = root.clone();
+    ui.window().on_close_requested(move || {
+        log_line(&root_for_close, "[tray] 收到关闭窗口请求：隐藏到托盘继续运行");
+        tray_for_close.notify_minimized();
+        slint::CloseRequestResponse::HideWindow
+    });
+    let tray_timer = slint::Timer::default();
+    let tray_ui = ui.as_weak();
+    let tray_handle = tray.clone();
+    let tray_root = root.clone();
+    tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(120), move || {
+        let Some(ui) = tray_ui.upgrade() else { return };
+        while let Ok(ev) = tray_rx.try_recv() {
+            match ev {
+                tray::TrayEvent::Show => {
+                    ui.window().set_minimized(false);
+                    let _ = ui.show();
+                    ui.window().request_redraw();
+                    log_line(&tray_root, "[tray] 从托盘恢复主窗口");
+                }
+                tray::TrayEvent::Quit => {
+                    log_line(&tray_root, "[tray] 托盘菜单选择退出程序");
+                    tray_handle.close();
+                    let _ = slint::quit_event_loop();
+                    break;
+                }
+            }
+        }
+    });
+    let _tray_timer_keepalive = tray_timer;
+    let _tray_keepalive = tray;
+
     // 调试用环境变量（界面验收截图用，不影响正常使用）
     if let Ok(p) = std::env::var("REA_DEMO_RULE_PKG") {
         if let Ok(bytes) = std::fs::read(p.trim().trim_matches('"')) {
@@ -2456,7 +2643,8 @@ fn main() -> Result<(), slint::PlatformError> {
                             match res {
                                 Ok(r) => {
                                     let items = st2.lock().unwrap().items.clone();
-                                    apply_diag_result(&ui, &r, &items);
+                                    let rules_now = Rules::load(&resolve_root());
+                                    apply_diag_result(&ui, &r, &items, &rules_now);
                                     log_line(&resolve_root(), &format!("[diag] 拖入分析 {}：{}", r.path, r.summary));
                                     ui.set_diag_msg("".into());
                                     ui.set_status_text(format!("软件诊断完成：{}", r.summary).into());
@@ -2513,7 +2701,8 @@ fn main() -> Result<(), slint::PlatformError> {
         do_scan_start();
     });
 
-    slint::run_event_loop()?;
+    // 使用 until_quit 版本：关闭主窗口后仅隐藏到托盘，进程与事件循环保持存活，直到托盘菜单「退出程序」
+    slint::run_event_loop_until_quit()?;
     log_line(&root, "程序退出");
     Ok(())
 }
@@ -2554,7 +2743,7 @@ mod tests {
         assert_eq!(common, 7);
         assert_eq!(optional, 20);
         assert_eq!(specific, 29);
-        assert_eq!(r.rules_version, "1.0.1");
+        assert_eq!(r.rules_version, "1.0.2");
     }
 
     #[test]
@@ -2577,6 +2766,8 @@ mod tests {
         let common_pending = build_rows(&items, &r, 0, 5, &sel);
         assert_eq!(common_pending.len(), 1);
         assert_eq!(common_pending[0].name.as_str(), "vc2015_x64");
+        let common_all = build_rows(&items, &r, 0, 6, &sel);
+        assert_eq!(common_all.len(), 2, "常用全部应包含常用档位所有状态");
         let cat2 = build_rows(&items, &r, 2, 0, &sel);
         assert_eq!(cat2.len(), 1);
     }

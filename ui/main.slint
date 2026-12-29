@@ -574,6 +574,7 @@ export component MainWindow inherits Window {
     // 规则库独立更新（v1.1）
     in-out property <string> rules-info;
     in-out property <string> rules-msg;
+    in-out property <string> rules-feed-input;
     in-out property <bool> rules-has-preview: false;
     in-out property <string> rules-preview-title;
     in-out property <string> rules-preview-text;
@@ -620,6 +621,7 @@ export component MainWindow inherits Window {
     callback open-all-missing();
     callback open-common-missing();
     callback pick-rule-update();
+    callback check-rule-online();
     callback apply-rule-update();
     callback cancel-rule-update();
     callback restore-builtin-rules();
@@ -711,7 +713,7 @@ export component MainWindow inherits Window {
             }
 
             if root.has-scan : Rectangle {
-                height: 104px;
+                height: 88px;
                 border-radius: 10px;
                 background: #fafafa;
                 border-width: 1px;
@@ -719,11 +721,11 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     padding-left: 16px;
                     padding-right: 12px;
-                    padding-top: 10px;
-                    padding-bottom: 10px;
-                    spacing: 6px;
+                    padding-top: 8px;
+                    padding-bottom: 8px;
+                    spacing: 4px;
                     HorizontalLayout {
-                        height: 28px;
+                        height: 26px;
                         spacing: 10px;
                         Text { text: "全局扫描 · 需要什么"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
                         Text { text: root.home-need-title; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
@@ -785,20 +787,16 @@ export component MainWindow inherits Window {
                     padding-bottom: 8px;
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[0].id); } }
-                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[1].id); } }
-                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[2].id); } }
+                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[0].id); } }
+                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[1].id); } }
+                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[2].id); } }
+                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[3].id); } }
                     }
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[3].id); } }
-                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[4].id); } }
-                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[5].id); } }
-                    }
-                    HorizontalLayout {
-                        spacing: 12px;
-                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 24px) / 3; clicked => { root.open-cat(root.cats[6].id); } }
-                        Rectangle { horizontal-stretch: 1; }
+                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[4].id); } }
+                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[5].id); } }
+                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[6].id); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
@@ -833,7 +831,6 @@ export component MainWindow inherits Window {
                 }
                 Rectangle { horizontal-stretch: 1; }
                 MButton { visible: root.current-cat == 7; label: root.custom-btn-label; btn-w: 150px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-custom(); } }
-                if root.current-cat == 0 : MButton { label: "只看常用缺失"; btn-w: 112px; btn-h: 30px; small: true; clicked => { root.set-filter(5); } }
                 Text { text: root.cat-count-text; font-size: 12px; color: #7a7a7a; vertical-alignment: center; }
             }
             HorizontalLayout {
@@ -841,6 +838,7 @@ export component MainWindow inherits Window {
                 FilterChip { label: "全部"; btn-w: 60px; active: root.filter == 0; clicked => { root.set-filter(0); } }
                 FilterChip { label: "缺失"; btn-w: 60px; active: root.filter == 1; clicked => { root.set-filter(1); } }
                 if root.current-cat == 0 : FilterChip { label: "常用优先"; btn-w: 84px; active: root.filter == 5; clicked => { root.set-filter(5); } }
+                if root.current-cat == 0 : FilterChip { label: "常用全部"; btn-w: 84px; active: root.filter == 6; clicked => { root.set-filter(6); } }
                 FilterChip { label: "可更新"; btn-w: 72px; active: root.filter == 4; clicked => { root.set-filter(4); } }
                 FilterChip { label: "已安装"; btn-w: 72px; active: root.filter == 2; clicked => { root.set-filter(2); } }
                 FilterChip { label: "未知"; btn-w: 60px; active: root.filter == 3; clicked => { root.set-filter(3); } }
@@ -1091,7 +1089,7 @@ export component MainWindow inherits Window {
                                     spacing: 8px;
                                     Text { text: "匿名统计"; font-size: 12px; color: #444444; vertical-alignment: center; }
                                     VerticalLayout { alignment: center; SwitchOff { } }
-                                    Text { text: "关闭（固定关闭：不联网检查更新、不收集任何数据）"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                    Text { text: "关闭（固定关闭：不自动联网、不收集任何数据；规则库可手动检查更新）"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
                                 }
                                 Rectangle { horizontal-stretch: 1; }
                             }
@@ -1143,9 +1141,12 @@ export component MainWindow inherits Window {
                                 Text { text: root.rules-info; font-size: 12px; color: #666666; vertical-alignment: center; overflow: elide; }
                             }
                             Text { text: "更新包必须通过内置公钥签名校验，并再次核对官方域名白名单与驱动/办公只读红线；应用前列出将变更的条目，由你确认后才写入，自动备份旧规则到 data\\rules-backups\\。"; font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
+                            Text { text: "在线更新源（选填）：填写返回签名更新包的 HTTPS 直链；程序不自动联网检查，只有点击「检查规则更新」时才会访问。本机调试允许 http://127.0.0.1。"; font-size: 12px; color: #444444; wrap: word-wrap; }
+                            MInput { text <=> root.rules-feed-input; hint: "例如 https://你的域名/rules.pkg；留空则只使用本地更新包导入"; }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
+                                MButton { label: "检查规则更新"; primary: true; btn-w: 116px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
                                 MButton { label: "导入规则更新包"; btn-w: 132px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-rule-update(); } }
                                 MButton { label: "恢复内置规则"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.restore-builtin-rules(); } }
                                 Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
@@ -1594,7 +1595,7 @@ export component MainWindow inherits Window {
                 alignment: center;
                 Rectangle {
                     width: 760px;
-                    height: 600px;
+                    height: Math.min(600px, 300px + root.diag-app-rows.length * 62px);
                     border-radius: 14px;
                     background: #ffffff;
                     border-width: 1px;

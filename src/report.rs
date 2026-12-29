@@ -27,12 +27,24 @@ pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, Pa
     let os = os_info();
 
     let mut summary = (0, 0, 0, 0);
+    let mut tier_total = (0usize, 0usize, 0usize);
+    let mut common_pending = 0usize;
     for it in items {
         match it.status {
             Status::Installed => summary.0 += 1,
             Status::Missing => summary.1 += 1,
             Status::Outdated => summary.2 += 1,
             Status::Unknown => summary.3 += 1,
+        }
+        match rules.tier_key_of(&it.id) {
+            "common" => {
+                tier_total.0 += 1;
+                if matches!(it.status, Status::Missing | Status::Outdated) {
+                    common_pending += 1;
+                }
+            }
+            "specific" => tier_total.2 += 1,
+            _ => tier_total.1 += 1,
         }
     }
 
@@ -46,7 +58,8 @@ pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, Pa
                 serde_json::json!({
                     "id": i.id, "name": i.name, "arch": i.arch, "version": i.version,
                     "status": i.status.label(), "basis": i.basis, "path": i.path,
-                    "level": i.level.label(), "action": i.action
+                    "level": i.level.label(), "tier": rules.tier_label_of(&i.id),
+                    "tier_key": rules.tier_key_of(&i.id), "action": i.action
                 })
             })
             .collect();
@@ -59,6 +72,7 @@ pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, Pa
         "machine": { "name": host, "os": os },
         "rules_version": rules.rules_version,
         "summary": { "total": items.len(), "installed": summary.0, "missing": summary.1, "outdated": summary.2, "unknown": summary.3 },
+        "tier_summary": { "common": tier_total.0, "optional": tier_total.1, "specific": tier_total.2, "common_pending": common_pending },
         "categories": cats_json
     });
     let json_path = dir.join(format!("report-{}.json", ts));
@@ -94,8 +108,8 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
     let _ = write!(h, "<h1>运行环境报告</h1><div class=\"sub\">生成时间：{}　·　主机：{}　·　系统：{}　·　规则库 v{}　·　只读扫描，未修改系统</div>", esc(&time_str), esc(&host), esc(&os), esc(&rules.rules_version));
     let _ = write!(
         h,
-        "<div class=\"sum\"><span class=\"pill\">共<b>{}</b></span><span class=\"pill\">已安装<b>{}</b></span><span class=\"pill\">缺失<b>{}</b></span><span class=\"pill\">可更新<b>{}</b></span><span class=\"pill\">未知<b>{}</b></span></div>",
-        items.len(), summary.0, summary.1, summary.2, summary.3
+        "<div class=\"sum\"><span class=\"pill\">共<b>{}</b></span><span class=\"pill\">已安装<b>{}</b></span><span class=\"pill\">缺失<b>{}</b></span><span class=\"pill\">可更新<b>{}</b></span><span class=\"pill\">未知<b>{}</b></span><span class=\"pill\">常用<b>{}</b></span><span class=\"pill\">按需<b>{}</b></span><span class=\"pill\">特定<b>{}</b></span><span class=\"pill\">常用待补<b>{}</b></span></div>",
+        items.len(), summary.0, summary.1, summary.2, summary.3, tier_total.0, tier_total.1, tier_total.2, common_pending
     );
     for c in CATS.iter() {
         let list: Vec<&Item> = items.iter().filter(|i| i.category == c.id).collect();
@@ -103,11 +117,11 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
             continue;
         }
         let _ = write!(h, "<div class=\"cat\">{}　{}</div>", esc(c.code), esc(c.name));
-        let _ = write!(h, "<table><tr><th style=\"width:24%\">条目</th><th style=\"width:8%\">状态</th><th style=\"width:7%\">架构</th><th style=\"width:13%\">版本</th><th style=\"width:8%\">级别</th><th>检测依据</th></tr>");
+        let _ = write!(h, "<table><tr><th style=\"width:22%\">条目</th><th style=\"width:8%\">状态</th><th style=\"width:7%\">架构</th><th style=\"width:12%\">版本</th><th style=\"width:7%\">级别</th><th style=\"width:7%\">档位</th><th>检测依据</th></tr>");
         for i in list {
             let _ = write!(
                 h,
-                "<tr><td><b>{}</b><div class=\"mono\">{}</div></td><td><span class=\"st s{}\">{}</span></td><td>{}</td><td>{}</td><td>{}</td><td class=\"mono\">{}</td></tr>",
+                "<tr><td><b>{}</b><div class=\"mono\">{}</div></td><td><span class=\"st s{}\">{}</span></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td class=\"mono\">{}</td></tr>",
                 esc(&i.name),
                 esc(if i.action.is_empty() { "" } else { &i.action }),
                 i.status.tone(),
@@ -115,6 +129,7 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
                 esc(&i.arch),
                 esc(if i.version.is_empty() { "—" } else { &i.version }),
                 esc(i.level.label()),
+                esc(rules.tier_label_of(&i.id)),
                 esc(&i.basis)
             );
         }
@@ -125,7 +140,7 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
     std::fs::write(&html_path, h).map_err(|e| format!("写 HTML 报告失败：{}", e))?;
 
     // ── CSV（带 BOM，方便 Excel 直接打开中文不乱码）──
-    let mut c = String::from("\u{feff}分类编号,分类,条目ID,条目,状态,架构,版本,处置级别,检测依据,安装位置,建议操作\r\n");
+    let mut c = String::from("\u{feff}分类编号,分类,条目ID,条目,状态,架构,版本,处置级别,常见程度,检测依据,安装位置,建议操作\r\n");
     for cat in CATS.iter() {
         for i in items.iter().filter(|i| i.category == cat.id) {
             let row = [
@@ -137,6 +152,7 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
                 i.arch.clone(),
                 if i.version.is_empty() { "—".to_string() } else { i.version.clone() },
                 i.level.label().to_string(),
+                rules.tier_label_of(&i.id).to_string(),
                 i.basis.clone(),
                 if i.path.is_empty() { "—".to_string() } else { i.path.clone() },
                 i.action.clone(),

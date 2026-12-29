@@ -5,7 +5,9 @@
 //! - 应用前校验签名、结构、来源白名单、驱动/办公红线；展示变更后由用户确认。
 //! - 应用时先备份旧规则到 `data\rules-backups\`，再原子写入 `rules\components.json`。
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -686,6 +688,48 @@ pub fn restore_builtin(root: &Path, current: &Rules) -> Result<String, String> {
     Ok(builtin.rules_version)
 }
 
+/// 从规则更新源在线拉取签名更新包原始字节（仅 HTTPS，最多 2 MB；不自动应用）。
+/// 地址合法性由 settings::validate_rule_feed_url 先行校验。
+pub fn fetch_feed(url: &str, proxy: Option<&str>) -> Result<Vec<u8>, String> {
+    let url = url.trim();
+    if !(url.to_lowercase().starts_with("https://")
+        || url.to_lowercase().starts_with("http://127.0.0.1")
+        || url.to_lowercase().starts_with("http://localhost"))
+    {
+        return Err("更新源地址必须是 HTTPS 直链（本机调试可用 http://127.0.0.1 或 http://localhost）".to_string());
+    }
+    let mut agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(20))
+        .timeout_write(Duration::from_secs(10))
+        .user_agent("RuntimeEnvAssistant/1.2");
+    if let Some(p) = proxy {
+        let pr = ureq::Proxy::new(p).map_err(|e| format!("代理地址无效（{}）：{}", p, e))?;
+        agent = agent.proxy(pr);
+    }
+    let resp = agent.build().get(url).call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => format!("更新源返回 HTTP {}（请稍后重试，或改用本地更新包）", code),
+        ureq::Error::Transport(t) => format!("无法连接规则更新源（请检查网络或代理设置）：{}", t),
+    })?;
+    if let Some(len) = resp.header("Content-Length").and_then(|v| v.trim().parse::<usize>().ok()) {
+        if len > MAX_PACKAGE_BYTES {
+            return Err("更新源返回的更新包过大（上限 2 MB），已拒绝下载".to_string());
+        }
+    }
+    let mut buf = Vec::new();
+    resp.into_reader()
+        .take((MAX_PACKAGE_BYTES + 1) as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("读取规则更新包失败：{}", e))?;
+    if buf.len() > MAX_PACKAGE_BYTES {
+        return Err("更新源返回的更新包过大（上限 2 MB），已拒绝".to_string());
+    }
+    if buf.is_empty() {
+        return Err("更新源返回了空内容".to_string());
+    }
+    Ok(buf)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -742,6 +786,25 @@ mod tests {
         nr.winget_id = "Foo.Bar".into();
         bad3.components.insert("new_auto".into(), nr);
         assert!(validate_rules(&bad3, &cur).is_err());
+    }
+
+    #[test]
+    fn fetch_feed_local_http_and_scheme_guard() {
+        use std::io::Write;
+        assert!(fetch_feed("http://example.com/rules.pkg", None).is_err());
+        assert!(fetch_feed("ftp://example.com/rules.pkg", None).is_err());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut req = [0u8; 512];
+                let _ = s.read(&mut req);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+            }
+        });
+        let got = fetch_feed(&format!("http://127.0.0.1:{}/rules.pkg", port), None).unwrap();
+        assert_eq!(got, b"hello");
+        handle.join().unwrap();
     }
 
     #[test]

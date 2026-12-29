@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "rules_version": "1.0.1",
+  "rules_version": "1.0.2",
   "updated": "2026-12-30",
   "allowed_domains": [
     "microsoft.com",
@@ -422,14 +422,18 @@
       "tier": "optional",
       "name": "XNA Framework 4.0",
       "publisher": "Microsoft Corporation",
-      "kind": "guide",
-      "size_mb": 7,
+      "url": "https://download.microsoft.com/download/5/3/A/53A804C8-EC78-43CD-A0F0-2FB4D45603D3/xnafx40_redist.msi",
+      "kind": "msi",
+      "silent_args": [],
+      "sha256": "2b03c130c4bb5f106b9619bea8150201f7e982709cfe9a0cc8bde75ff0a83b27",
+      "needs_admin": true,
+      "size_mb": 6.7,
       "reboot": false,
       "page": "https://www.microsoft.com/download/details.aspx?id=20914",
-      "desc": "一些 XNA 引擎制作的老游戏（如早期独立游戏、Minecraft 旧启动器依赖）需要的框架。",
+      "desc": "一些 XNA 引擎制作的老游戏（如早期独立游戏、Minecraft 旧启动器依赖）需要的框架。官方分发格式为 MSI 安装包。",
       "who": "老游戏提示缺少 Microsoft.Xna.Framework。",
-      "uninstall": "设置 → 应用 → Microsoft XNA Framework Redistributable 4.0",
-      "source_note": "微软官方下载页引导"
+      "uninstall": "设置 → 应用 → Microsoft XNA Framework Redistributable 4.0 Refresh",
+      "source_note": "微软官方直链（download.microsoft.com，官方 MSI 安装包）"
     },
     "openal": {
       "tier": "optional",

@@ -90,6 +90,20 @@ impl Rules {
         self.components.get(id)
     }
 
+    /// 获取条目所属常见程度分层键：common / optional / specific
+    pub fn tier_key_of(&self, id: &str) -> &str {
+        self.get(id).map(|r| r.tier_key()).unwrap_or("optional")
+    }
+
+    /// 获取分层中文标签
+    pub fn tier_label_of(&self, id: &str) -> &'static str {
+        match self.tier_key_of(id) {
+            "common" => "常用",
+            "specific" => "特定",
+            _ => "按需",
+        }
+    }
+
     /// 校验 URL 是否 https 且落在官方白名单域名内
     pub fn check_url(&self, url: &str) -> Result<String, String> {
         if !url.starts_with("https://") {

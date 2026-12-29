@@ -392,9 +392,9 @@ fn cat4(u: &UninstallIndex) -> Vec<Item> {
             Some(e) => format!("卸载注册表：{}", e.name),
             None => format!("GAC 目录 {}", xna_gac.display()),
         };
-        out.push(mk("xna40", 4, "XNA Framework 4.0", "x86", Level::B, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &basis, "GAC / 注册表", "已安装，无需操作"));
+        out.push(mk("xna40", 4, "XNA Framework 4.0", "x86", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &basis, "GAC / 注册表", "已安装，无需操作"));
     } else {
-        out.push(mk("xna40", 4, "XNA Framework 4.0", "x86", Level::B, Status::Missing, "", "卸载注册表与 GAC 均未找到 XNA Framework 4.0", "", "从微软官方下载页获取"));
+        out.push(mk("xna40", 4, "XNA Framework 4.0", "x86", Level::A, Status::Missing, "", "卸载注册表与 GAC 均未找到 XNA Framework 4.0", "微软官方 MSI（xnafx40_redist.msi）", "缺失：可从微软官方 MSI 静默安装（需确认）"));
     }
 
     // OpenAL

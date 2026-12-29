@@ -1,6 +1,6 @@
 # 规则库 JSON 及 schema 说明
 
-规则库文件：`rules\components.json`（内置副本通过 `include_str!` 编进程序，作为损坏时回退与「恢复内置规则」的来源）。当前版本：`rules_version = 1.0.1`，`updated = 2026-12-30`，共 56 个组件。程序运行时也可通过签名更新包替换它（见第 3 节与 `docs\开发说明.md`）。
+规则库文件：`rules\components.json`（内置副本通过 `include_str!` 编进程序，作为损坏时回退与「恢复内置规则」的来源）。当前版本：`rules_version = 1.0.2`，`updated = 2026-12-30`，共 56 个组件。程序运行时也可通过签名更新包替换它（本地导入或在设置页手动「检查规则更新」，见第 3 节与 `docs\开发说明.md`）。
 
 ## 1. 顶层结构
 
@@ -45,6 +45,8 @@
 | `winget` | 满足条件时允许（A 级） | `winget_id` 非空且字符合法 |
 | `guide` | 不可自动安装（B/C 级引导） | 只展示官方入口与步骤，程序不下载、不执行 |
 
+当前 `msi` 条目：`xna40`（Microsoft XNA Framework Redistributable 4.0 Refresh），官方直链 `https://download.microsoft.com/download/5/3/A/53A804C8-EC78-43CD-A0F0-2FB4D45603D3/xnafx40_redist.msi`，`publisher = Microsoft Corporation`，`sha256 = 2b03c130c4bb5f106b9619bea8150201f7e982709cfe9a0cc8bde75ff0a83b27`，`silent_args = []`（msiexec 静默参数由程序固定拼装），`needs_admin = true`，已在本机实装复验。
+
 ## 3. 签名更新包与安全校验
 
 规则库更新包是 JSON 信封：
@@ -69,6 +71,7 @@
   7. `sha256` 为空或 64 位 hex；`winget_id` 非空且字符受限；`silent_args` ≤ 20 条、每条非空 ≤ 200 字符且不含 NUL/换行；至少保留 1 个可自动安装条目。
 - 变更预览会逐字段比较：名称、安装方式、下载地址、winget 包 ID、静默参数、签名发布者、SHA-256、管理员权限、需重启、预估大小、官方页面、说明、适用人群、卸载方式、来源说明、常见程度分层，以及白名单增删。
 - 应用前自动备份旧规则到 `data\rules-backups\components-<旧版本>-<YYYYMMDD-HHMMSS>.json`，以 `.tmp` 原子替换 `rules\components.json`，写 `data\rules-last-update.json`；重启后生效。
+- **在线检查更新**：设置页「规则更新源」保存在 `data\settings.json` 的 `rule_feed_url`。留空 = 未配置；远程必须是 `https://`，仅 `http://127.0.0.1` / `http://localhost` 允许用于本地调试。检查时拉取同一个签名信封（连接/读取超时、走代理、响应上限 2MB），之后复用与本地导入完全相同的验签、字段校验、变更预览与确认应用流程；版本相同则提示已最新，绝不自动应用。
 
 ### 生成更新包
 

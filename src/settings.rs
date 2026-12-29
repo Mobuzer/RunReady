@@ -20,11 +20,14 @@ pub struct Settings {
     /// 空 = 跟随系统代理；否则为 http://host:port
     #[serde(default)]
     pub proxy: String,
+    /// 规则库在线检查更新源（HTTPS 直链，指向签名更新包）；空 = 未配置
+    #[serde(default)]
+    pub rule_feed_url: String,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { download_dir: String::new(), cache_limit_mb: default_cache_limit(), proxy: String::new() }
+        Settings { download_dir: String::new(), cache_limit_mb: default_cache_limit(), proxy: String::new(), rule_feed_url: String::new() }
     }
 }
 
@@ -70,6 +73,7 @@ pub fn load(root: &Path) -> Settings {
         .unwrap_or_default();
     s.download_dir = s.download_dir.trim().to_string();
     s.proxy = s.proxy.trim().to_string();
+    s.rule_feed_url = s.rule_feed_url.trim().to_string();
     if s.cache_limit_mb != 0 && s.cache_limit_mb < 64 {
         s.cache_limit_mb = 64;
     }
@@ -158,6 +162,27 @@ pub fn validate_proxy(input: &str) -> Result<String, String> {
         Ok(_) => Ok(t.to_string()),
         Err(e) => Err(format!("代理地址无效：{}", e)),
     }
+}
+
+/// 校验规则库在线更新源：留空 = 未配置；远程必须 HTTPS，本机回环地址允许 http（仅用于本地调试）
+pub fn validate_rule_feed_url(input: &str) -> Result<String, String> {
+    let t = input.trim();
+    if t.is_empty() {
+        return Ok(String::new());
+    }
+    if t.len() > 500 || t.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("规则更新源地址过长或包含空格/非法字符".to_string());
+    }
+    let lower = t.to_lowercase();
+    let local_http = lower.starts_with("http://127.0.0.1/") || lower.starts_with("http://127.0.0.1:") || lower.starts_with("http://localhost/") || lower.starts_with("http://localhost:");
+    if !lower.starts_with("https://") && !local_http {
+        return Err("规则更新源需为 HTTPS 直链（本机调试可用 http://127.0.0.1 或 http://localhost）".to_string());
+    }
+    let rest = t.split_once("://").map(|x| x.1).unwrap_or("");
+    if rest.is_empty() || rest.starts_with('/') {
+        return Err("规则更新源地址缺少主机名".to_string());
+    }
+    Ok(t.to_string())
 }
 
 /// 读取当前用户 Windows 系统代理；未启用或读取失败时返回 None（直连）
@@ -278,11 +303,12 @@ mod tests {
     fn save_load_roundtrip_and_validation() {
         let root = temp_dir("roundtrip");
         let d = root.join("logs");
-        let s = Settings { download_dir: d.to_string_lossy().to_string(), cache_limit_mb: 512, proxy: "http://127.0.0.1:7890".into() };
+        let s = Settings { download_dir: d.to_string_lossy().to_string(), cache_limit_mb: 512, proxy: "http://127.0.0.1:7890".into(), rule_feed_url: "https://example.com/rules.pkg".into() };
         save(&root, &s).unwrap();
         let got = load(&root);
         assert_eq!(got.cache_limit_mb, 512);
         assert_eq!(got.proxy, "http://127.0.0.1:7890");
+        assert_eq!(got.rule_feed_url, "https://example.com/rules.pkg");
         assert_eq!(downloads_dir(&root, &got), d);
         // 缺省值
         let def = Settings::default();
@@ -294,6 +320,12 @@ mod tests {
         assert!(validate_proxy("127.0.0.1:7890").is_err());
         assert!(validate_proxy("http://127.0.0.1").is_err());
         assert!(validate_proxy("http://a b:1").is_err());
+        // 规则更新源校验
+        assert_eq!(validate_rule_feed_url("").unwrap(), "");
+        assert!(validate_rule_feed_url("https://example.com/rules.pkg").is_ok());
+        assert!(validate_rule_feed_url("http://127.0.0.1:8765/rules.pkg").is_ok());
+        assert!(validate_rule_feed_url("http://example.com/rules.pkg").is_err());
+        assert!(validate_rule_feed_url("https://example.com/a b.pkg").is_err());
         // 上限校验
         assert_eq!(validate_limit("").unwrap(), 2048);
         assert_eq!(validate_limit("0").unwrap(), 0);
@@ -310,7 +342,7 @@ mod tests {
     #[test]
     fn enforce_limit_removes_oldest_files() {
         let root = temp_dir("limit");
-        let s = Settings { download_dir: String::new(), cache_limit_mb: 0, proxy: String::new() };
+        let s = Settings { download_dir: String::new(), cache_limit_mb: 0, proxy: String::new(), rule_feed_url: String::new() };
         let base = root.join("data").join("downloads");
         std::fs::create_dir_all(base.join("a")).unwrap();
         std::fs::create_dir_all(base.join("b")).unwrap();
