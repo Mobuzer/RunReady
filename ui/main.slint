@@ -518,6 +518,8 @@ export component MainWindow inherits Window {
     in-out property <int> sel-count: 0;
     in-out property <string> sel-text;
     in-out property <string> sel-btn-label: "安装所选";
+    in-out property <string> select-all-label: "全选可装";
+    in-out property <bool> select-all-visible: false;
     in-out property <bool> queue-running: false;
 
     // 详情弹窗
@@ -604,6 +606,7 @@ export component MainWindow inherits Window {
     callback export-offline();
     callback import-offline();
     callback toggle-select(int);
+    callback toggle-select-all();
     callback clear-selection();
     callback open-batch-confirm();
     callback cancel-queue();
@@ -846,6 +849,15 @@ export component MainWindow inherits Window {
                 FilterChip { label: "可更新"; btn-w: 72px; active: root.filter == 4; clicked => { root.set-filter(4); } }
                 FilterChip { label: "已安装"; btn-w: 72px; active: root.filter == 2; clicked => { root.set-filter(2); } }
                 FilterChip { label: "未知"; btn-w: 60px; active: root.filter == 3; clicked => { root.set-filter(3); } }
+                Rectangle { horizontal-stretch: 1; }
+                if root.select-all-visible : MButton {
+                    label: root.select-all-label;
+                    btn-w: 132px;
+                    btn-h: 30px;
+                    small: true;
+                    disabled: root.busy || root.scanning;
+                    clicked => { root.toggle-select-all(); }
+                }
             }
             if root.rows.length == 0 : Rectangle {
                 vertical-stretch: 1;

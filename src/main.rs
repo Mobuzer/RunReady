@@ -584,20 +584,26 @@ fn is_selectable(item: &Item, rules: &Rules) -> bool {
     item.level == Level::A && matches!(item.status, Status::Missing | Status::Outdated) && rules.can_auto_install(&item.id)
 }
 
+fn item_in_view(i: &Item, cat: i32, filter: i32, rules: &Rules) -> bool {
+    if cat != 0 && i.category != cat {
+        return false;
+    }
+    match filter {
+        1 => i.status == Status::Missing,
+        2 => i.status == Status::Installed,
+        3 => i.status == Status::Unknown,
+        4 => i.status == Status::Outdated,
+        5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
+        6 => tier_key_for(rules, &i.id) == "common",
+        _ => true,
+    }
+}
+
 fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &std::collections::HashSet<String>) -> Vec<ItemRow> {
     items
         .iter()
         .enumerate()
-        .filter(|(_, i)| cat == 0 || i.category == cat)
-        .filter(|(_, i)| match filter {
-            1 => i.status == Status::Missing,
-            2 => i.status == Status::Installed,
-            3 => i.status == Status::Unknown,
-            4 => i.status == Status::Outdated,
-            5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
-            6 => tier_key_for(rules, &i.id) == "common",
-            _ => true,
-        })
+        .filter(|(_, i)| item_in_view(i, cat, filter, rules))
         .map(|(idx, i)| {
             let tk = tier_key_for(rules, &i.id);
             ItemRow {
@@ -723,12 +729,16 @@ fn sync_sel_ui(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
 }
 
 fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
-    let (rows, count) = {
+    let (rows, count, selectable, all_selected) = {
         let s = state.lock().unwrap();
         let rows = build_rows(&s.items, rules, s.current_cat, s.filter, &s.selected);
         let count = rows.len();
-        (rows, count)
+        let selectable = rows.iter().filter(|r| r.checkable).count();
+        let all_selected = selectable > 0 && rows.iter().filter(|r| r.checkable).all(|r| r.checked);
+        (rows, count, selectable, all_selected)
     };
+    ui.set_select_all_visible(selectable > 0);
+    ui.set_select_all_label(if all_selected { "取消全选".to_string() } else { format!("全选可装（{}）", selectable) }.into());
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_cat_count_text(format!("当前显示 {} 项", count).into());
     sync_sel_ui(ui, state, rules);
@@ -1607,6 +1617,38 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_clear_selection(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             state.lock().unwrap().selected.clear();
+            refresh_rows(&ui, &state, &rules);
+        });
+    }
+
+    // 回调：全选/取消全选当前视图里可安装的条目
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_toggle_select_all(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
+            {
+                let mut s = state.lock().unwrap();
+                let (cat, filter) = (s.current_cat, s.filter);
+                let ids: Vec<String> = s
+                    .items
+                    .iter()
+                    .filter(|i| item_in_view(i, cat, filter, &rules) && is_selectable(i, &rules))
+                    .map(|i| i.id.clone())
+                    .collect();
+                let all = !ids.is_empty() && ids.iter().all(|id| s.selected.contains(id));
+                for id in ids {
+                    if all {
+                        s.selected.remove(&id);
+                    } else {
+                        s.selected.insert(id);
+                    }
+                }
+            }
             refresh_rows(&ui, &state, &rules);
         });
     }

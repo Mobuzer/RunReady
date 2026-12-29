@@ -668,7 +668,12 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
         }
     }
     // 6) 兜底：开始菜单 .lnk 快捷方式（补齐注册表条目缺少可定位主程序的 MSI/绿色软件）
+    // 跳过指向 Windows 系统目录的内置工具快捷方式，避免命令提示符/字符映射表等淹没已装软件列表
+    let win_dir = format!("{}\\", std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".to_string()).to_lowercase());
     for (name, path) in list_start_menu_shortcuts() {
+        if path.to_lowercase().starts_with(&win_dir) {
+            continue;
+        }
         let path_key = path.to_lowercase();
         if seen_paths.contains(&path_key) {
             continue;
