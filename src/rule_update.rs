@@ -122,7 +122,7 @@ pub fn b64_decode(s: &str) -> Result<Vec<u8>, String> {
             out.push(((buf >> bits) & 0xFF) as u8);
         }
     }
-    if bits >= 6 || (padding > 0 && padding > 2) {
+    if bits >= 6 || padding > 2 {
         return Err("Base64 长度非法".to_string());
     }
     Ok(out)
@@ -195,9 +195,9 @@ fn big_sub(a: &Big, b: &Big) -> Big {
     // 要求 a >= b
     let mut out = Vec::with_capacity(a.len());
     let mut borrow: i64 = 0;
-    for i in 0..a.len() {
+    for (i, &ai) in a.iter().enumerate() {
         let bv = *b.get(i).unwrap_or(&0) as i64;
-        let mut d = a[i] as i64 - bv - borrow;
+        let mut d = ai as i64 - bv - borrow;
         if d < 0 {
             d += 1i64 << 32;
             borrow = 1;
@@ -215,11 +215,11 @@ fn big_mul(a: &Big, b: &Big) -> Big {
         return Vec::new();
     }
     let mut out = vec![0u32; a.len() + b.len() + 1];
-    for i in 0..a.len() {
+    for (i, &ai) in a.iter().enumerate() {
         let mut carry: u64 = 0;
-        for j in 0..b.len() {
+        for (j, &bj) in b.iter().enumerate() {
             let idx = i + j;
-            let cur = out[idx] as u64 + a[i] as u64 * b[j] as u64 + carry;
+            let cur = out[idx] as u64 + ai as u64 * bj as u64 + carry;
             out[idx] = cur as u32;
             carry = cur >> 32;
         }
@@ -780,10 +780,7 @@ mod tests {
         // 新组件不允许直接自动安装
         let mut bad3 = cur.clone();
         bad3.rules_version = "9.9.9".into();
-        let mut nr = ComponentRule::default();
-        nr.name = "新组件".into();
-        nr.kind = "winget".into();
-        nr.winget_id = "Foo.Bar".into();
+        let nr = ComponentRule { name: "新组件".into(), kind: "winget".into(), winget_id: "Foo.Bar".into(), ..Default::default() };
         bad3.components.insert("new_auto".into(), nr);
         assert!(validate_rules(&bad3, &cur).is_err());
     }

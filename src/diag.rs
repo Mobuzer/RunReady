@@ -320,7 +320,7 @@ pub fn analyze(path: &Path) -> Result<DiagResult, String> {
             Resolved::System(p) => ("已找到", 0, format!("系统目录：{}", p.display()), true),
             Resolved::ApiSet => ("系统 API", 0, "Windows API 集（由系统按需解析，不是独立文件）".to_string(), true),
             Resolved::WrongBit(p) => ("位数不符", 1, format!("只在另一位数系统目录找到：{}，当前程序为{}，加载器可能找不到", p.display(), bits), false),
-            Resolved::Missing => ("未找到", 1, format!("exe 同目录与系统目录均未找到（可在本机搜索同名 DLL 确认是否随软件放在子目录）"), false),
+            Resolved::Missing => ("未找到", 1, "exe 同目录与系统目录均未找到（可在本机搜索同名 DLL 确认是否随软件放在子目录）".to_string(), false),
         };
         if found {
             found_count += 1;

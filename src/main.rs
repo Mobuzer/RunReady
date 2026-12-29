@@ -579,14 +579,6 @@ fn build_cat_cards(items: &[Item]) -> Vec<CatCard> {
         .collect()
 }
 
-fn text_w(s: &str, font: f32) -> i32 {
-    let mut w = 0.0f32;
-    for ch in s.chars() {
-        w += if (ch as u32) >= 0x2E80 { font } else { font * 0.58 };
-    }
-    w.ceil() as i32
-}
-
 /// 是否可以勾选加入安装队列：A 级 + 缺失/可更新 + 规则库有可用的自动安装方案
 fn is_selectable(item: &Item, rules: &Rules) -> bool {
     item.level == Level::A && matches!(item.status, Status::Missing | Status::Outdated) && rules.can_auto_install(&item.id)
@@ -608,27 +600,22 @@ fn build_rows(items: &[Item], rules: &Rules, cat: i32, filter: i32, selected: &s
         })
         .map(|(idx, i)| {
             let tk = tier_key_for(rules, &i.id);
-            let tier = tier_short(tk);
             ItemRow {
-            idx: idx as i32,
-            name: i.name.clone().into(),
-            arch: i.arch.clone().into(),
-            arch_w: text_w(&i.arch, 11.0) + 18,
-            version: if i.version.is_empty() { "—".to_string() } else { i.version.clone() }.into(),
-            status: i.status.label().into(),
-            status_w: text_w(i.status.label(), 12.0) + 22,
-            tone: i.status.tone(),
-            basis: i.basis.clone().into(),
-            path: i.path.clone().into(),
-            level: i.level.label().into(),
-            level_w: text_w(i.level.label(), 11.0) + 16,
-            level_tone: i.level.tone(),
-            tier: tier.into(),
-            tier_w: text_w(tier, 11.0) + 16,
-            tier_tone: tier_tone(tk),
-            action: i.action.clone().into(),
-            checkable: is_selectable(i, rules),
-            checked: selected.contains(&i.id),
+                idx: idx as i32,
+                name: i.name.clone().into(),
+                arch: i.arch.clone().into(),
+                version: if i.version.is_empty() { "—".to_string() } else { i.version.clone() }.into(),
+                status: i.status.label().into(),
+                tone: i.status.tone(),
+                basis: i.basis.clone().into(),
+                path: i.path.clone().into(),
+                level: i.level.label().into(),
+                level_tone: i.level.tone(),
+                tier: tier_short(tk).into(),
+                tier_tone: tier_tone(tk),
+                action: i.action.clone().into(),
+                checkable: is_selectable(i, rules),
+                checked: selected.contains(&i.id),
             }
         })
         .collect()
@@ -1398,8 +1385,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // 回调：扫描
     {
-        let do_scan = do_scan.clone();
-        ui.on_scan_clicked(move || do_scan());
+        ui.on_scan_clicked(do_scan.clone());
     }
 
     // 回调：打开分类
@@ -1802,10 +1788,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 let s = settings_store.lock().unwrap().clone();
                 sync_settings_inputs(&ui, &s, &root);
                 ui.set_settings_scroll_y(0.0);
-            } else if p == 5 {
-                if !ui.get_diag_has_result() {
-                    ui.set_diag_msg("".into());
-                }
+            } else if p == 5 && !ui.get_diag_has_result() {
+                ui.set_diag_msg("".into());
             }
             ui.set_page(p);
         });

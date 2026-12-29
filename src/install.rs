@@ -322,8 +322,7 @@ pub fn run_install(root: &Path, rules: &Rules, id: &str, base_dir: &Path, proxy:
                 ps_quote(&marker.to_string_lossy()),
                 ps_quote(&ps)
             );
-            let res = run_elevated_ps(&inner).map(|c| (c, "未创建（winget 不涉及系统还原点）".to_string()));
-            res
+            run_elevated_ps(&inner).map(|c| (c, "未创建（winget 不涉及系统还原点）".to_string()))
         }
         _ => Err("不支持的安装类型".to_string()),
     };

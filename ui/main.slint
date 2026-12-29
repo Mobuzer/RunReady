@@ -20,21 +20,17 @@ export struct ItemRow {
     idx: int,
     name: string,
     arch: string,
-    arch-w: int,
     version: string,
     status: string,
-    status-w: int,
     tone: int,
     basis: string,
     path: string,
     level: string,
-    level-w: int,
     level-tone: int,
     action: string,
     checkable: bool,
     checked: bool,
     tier: string,
-    tier-w: int,
     tier-tone: int,
 }
 
@@ -398,6 +394,12 @@ component ItemCardView inherits Rectangle {
                 }
             }
         }
+        // 不可勾选的条目保留同宽占位，保证所有条目标题左对齐
+        if !root.item.checkable : Rectangle {
+            width: 18px;
+            height: 18px;
+            background: transparent;
+        }
         VerticalLayout {
             horizontal-stretch: 1;
             spacing: 6px;
@@ -411,9 +413,9 @@ component ItemCardView inherits Rectangle {
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                ArchTag { label: root.item.arch; tag-w: root.item.arch-w * 1px; }
-                LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: root.item.level-w * 1px; }
-                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: root.item.tier-w * 1px; }
+                ArchTag { label: root.item.arch; tag-w: 72px; }
+                LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: 48px; }
+                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: 48px; }
             }
             Text {
                 text: root.item.basis;
@@ -423,16 +425,18 @@ component ItemCardView inherits Rectangle {
             }
         }
         VerticalLayout {
+            width: 104px;
             alignment: center;
             spacing: 6px;
             HorizontalLayout {
                 alignment: end;
-                StatusTag { label: root.item.status; tone: root.item.tone; tag-w: root.item.status-w * 1px; }
+                StatusTag { label: root.item.status; tone: root.item.tone; tag-w: 64px; }
             }
             Text {
                 text: root.item.version;
                 font-size: 12px;
                 color: #555555;
+                width: 100%;
                 horizontal-alignment: right;
                 overflow: elide;
             }
@@ -656,19 +660,19 @@ export component MainWindow inherits Window {
                 MButton {
                     label: root.scan-btn-text;
                     primary: true;
-                    btn-w: 108px;
+                    btn-w: 104px;
                     disabled: root.scanning || root.busy;
                     clicked => { root.scan-clicked(); }
                 }
                 MButton {
                     label: "导出报告";
-                    btn-w: 92px;
+                    btn-w: 104px;
                     disabled: root.scanning || root.busy;
                     clicked => { root.export-report(); }
                 }
                 MButton {
                     label: "数据目录";
-                    btn-w: 92px;
+                    btn-w: 104px;
                     clicked => { root.open-data-dir(); }
                 }
             }
@@ -729,8 +733,8 @@ export component MainWindow inherits Window {
                         spacing: 10px;
                         Text { text: "全局扫描 · 需要什么"; font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
                         Text { text: root.home-need-title; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                        MButton { label: root.home-need-common-btn; btn-w: 112px; btn-h: 26px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-common-missing(); } }
-                        MButton { label: root.home-need-all-btn; primary: true; btn-w: 112px; btn-h: 26px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-all-missing(); } }
+                        MButton { label: root.home-need-common-btn; btn-w: 148px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-common-missing(); } }
+                        MButton { label: root.home-need-all-btn; primary: true; btn-w: 148px; btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-all-missing(); } }
                     }
                     Text { text: root.home-need-common; font-size: 12px; color: #222222; overflow: elide; }
                     Text { text: root.home-need-other; font-size: 11px; color: #8a8a8a; overflow: elide; }
@@ -804,10 +808,10 @@ export component MainWindow inherits Window {
 
             HorizontalLayout {
                 spacing: 10px;
-                MButton { label: "最近操作记录"; btn-w: 130px; btn-h: 34px; small: true; clicked => { root.open-page(2); } }
-                MButton { label: "离线缓存"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.open-page(3); } }
-                MButton { label: "设置与信息"; btn-w: 110px; btn-h: 34px; small: true; clicked => { root.open-page(4); } }
-                MButton { label: "软件诊断"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.open-page(5); } }
+                MButton { label: "最近操作记录"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(2); } }
+                MButton { label: "离线缓存"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(3); } }
+                MButton { label: "设置与信息"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(4); } }
+                MButton { label: "软件诊断"; btn-w: 116px; btn-h: 34px; small: true; clicked => { root.open-page(5); } }
                 Rectangle { horizontal-stretch: 1; }
                 Text { text: "点击卡片进入分类详情"; font-size: 12px; color: #9a9a9a; vertical-alignment: center; }
             }
@@ -830,7 +834,7 @@ export component MainWindow inherits Window {
                     Text { text: root.cat-desc; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                MButton { visible: root.current-cat == 7; label: root.custom-btn-label; btn-w: 150px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-custom(); } }
+                MButton { visible: root.current-cat == 7; label: root.custom-btn-label; btn-w: 174px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.open-custom(); } }
                 Text { text: root.cat-count-text; font-size: 12px; color: #7a7a7a; vertical-alignment: center; }
             }
             HorizontalLayout {
@@ -989,7 +993,7 @@ export component MainWindow inherits Window {
                 Rectangle { horizontal-stretch: 1; }
                 MButton { label: "导出离线包"; btn-w: 104px; btn-h: 30px; small: true; clicked => { root.export-offline(); } }
                 MButton { label: "导入离线包"; btn-w: 104px; btn-h: 30px; small: true; clicked => { root.import-offline(); } }
-                MButton { label: "清理缓存"; btn-w: 92px; btn-h: 30px; small: true; clicked => { root.clear-cache(); } }
+                MButton { label: "清理缓存"; btn-w: 104px; btn-h: 30px; small: true; clicked => { root.clear-cache(); } }
             }
             if root.cache-rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
@@ -1196,8 +1200,8 @@ export component MainWindow inherits Window {
                         MButton { label: "打开数据目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-data-dir(); } }
                         MButton { label: "打开缓存目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-cache-dir(); } }
                         MButton { label: "打开日志目录"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.open-log-dir(); } }
-                        MButton { label: "导出报告"; btn-w: 100px; btn-h: 34px; small: true; clicked => { root.export-report(); } }
-                        MButton { label: root.custom-btn-label; btn-w: 150px; btn-h: 34px; small: true; clicked => { root.open-custom(); } }
+                        MButton { label: "导出报告"; btn-w: 124px; btn-h: 34px; small: true; clicked => { root.export-report(); } }
+                        MButton { label: root.custom-btn-label; btn-w: 174px; btn-h: 34px; small: true; clicked => { root.open-custom(); } }
                     }
                 }
             }
@@ -1574,7 +1578,7 @@ export component MainWindow inherits Window {
                             spacing: 10px;
                             Rectangle { horizontal-stretch: 1; }
                             MButton { label: "取消"; btn-w: 88px; clicked => { root.confirm-no(); } }
-                            MButton { label: root.confirm-btn-label; primary: true; btn-w: 150px; clicked => { root.confirm-yes(root.confirm-idx); } }
+                            MButton { label: root.confirm-btn-label; primary: true; btn-w: 176px; clicked => { root.confirm-yes(root.confirm-idx); } }
                         }
                     }
                 }

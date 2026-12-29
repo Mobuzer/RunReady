@@ -34,10 +34,8 @@ pub fn get_default(root: &RegKey, path: &str) -> Option<String> {
 pub fn subkeys(root: &RegKey, path: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(k) = root.open_subkey(path) {
-        for sk in k.enum_keys() {
-            if let Ok(name) = sk {
-                out.push(name);
-            }
+        for name in k.enum_keys().flatten() {
+            out.push(name);
         }
     }
     out
@@ -46,11 +44,9 @@ pub fn subkeys(root: &RegKey, path: &str) -> Vec<String> {
 pub fn value_names(root: &RegKey, path: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(k) = root.open_subkey(path) {
-        for v in k.enum_values() {
-            if let Ok((name, _)) = v {
-                if !name.is_empty() {
-                    out.push(name);
-                }
+        for (name, _) in k.enum_values().flatten() {
+            if !name.is_empty() {
+                out.push(name);
             }
         }
     }
@@ -362,7 +358,7 @@ pub fn version_dirs(dir: &Path, prefix: &str) -> Option<String> {
             vers.push(name);
         }
     }
-    vers.sort_by(|a, b| ver_key(a).cmp(&ver_key(b)));
+    vers.sort_by_key(|v| ver_key(v));
     vers.pop()
 }
 
@@ -687,7 +683,7 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
         }
         out.push(InstalledApp { name, version: String::new(), publisher: String::new(), path });
     }
-    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    out.sort_by_key(|a| a.name.to_lowercase());
     out.truncate(160);
     out
 }

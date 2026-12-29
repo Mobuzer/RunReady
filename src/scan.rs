@@ -280,7 +280,7 @@ fn cat2(u: &UninstallIndex) -> Vec<Item> {
             }
         }
     }
-    pys.sort_by(|a, b| ver_key(&a.0).cmp(&ver_key(&b.0)));
+    pys.sort_by_key(|a| ver_key(&a.0));
     if let Some((ver, path)) = pys.pop() {
         out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, Status::Installed, &ver, &format!("注册表/目录：{}", path), &path, "已安装，无需操作"));
     } else if let Some(p) = find_in_path("python.exe") {

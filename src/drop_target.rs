@@ -14,9 +14,10 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 type WndProcFn = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
+type DropCallback = Box<dyn Fn(String) + Send>;
 
 static OLD_PROC: AtomicIsize = AtomicIsize::new(0);
-static ON_DROP: OnceLock<Mutex<Option<Box<dyn Fn(String) + Send>>>> = OnceLock::new();
+static ON_DROP: OnceLock<Mutex<Option<DropCallback>>> = OnceLock::new();
 
 unsafe extern "system" fn drop_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if msg == WM_DROPFILES {
