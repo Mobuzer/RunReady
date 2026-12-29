@@ -588,7 +588,10 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
                 icon_note = part.clone();
                 let pp = PathBuf::from(&part);
                 if part.to_lowercase().ends_with(".exe") && pp.is_file() {
-                    exe = Some(pp);
+                    let stem = pp.file_stem().and_then(|x| x.to_str()).unwrap_or("").to_lowercase();
+                    if !stem.is_empty() && exe_name_ok(&stem) {
+                        exe = Some(pp);
+                    }
                 }
             }
             // 2) 否则从 InstallLocation 里找主程序 exe

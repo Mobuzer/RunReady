@@ -136,12 +136,17 @@ fn cat1(u: &UninstallIndex) -> Vec<Item> {
                 "可能由其他软件自带；如需完整运行库可安装官方版",
             ));
         } else {
-            out.push(mk(
-                id, 1, label, arch, level, Status::Missing, "",
-                &format!("未在卸载注册表登记，且 {} 不存在", dll_str),
-                "", "可安装官方运行库（安装前确认）",
-            ));
-        }
+                let advice = if level == Level::A {
+                    "可安装官方运行库（安装前确认）"
+                } else {
+                    "请打开官方页面手动下载安装（本工具不提供自动安装）"
+                };
+                out.push(mk(
+                    id, 1, label, arch, level, Status::Missing, "",
+                    &format!("未在卸载注册表登记，且 {} 不存在", dll_str),
+                    "", advice,
+                ));
+            }
     }
 
     // VB6 运行库

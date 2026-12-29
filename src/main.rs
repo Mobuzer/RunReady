@@ -245,7 +245,7 @@ fn refresh_cache_ui(ui: &MainWindow, root: &Path, store: &Arc<Mutex<Settings>>) 
 /// 规则库状态摘要（设置页展示）
 fn rule_info_text(r: &Rules) -> String {
     format!(
-        "v{} · {} · {} 项 · 验签指纹 {}",
+        "v{} · {} · {} 项 · 签名指纹 {}",
         r.rules_version,
         r.updated,
         r.components.len(),
@@ -286,7 +286,7 @@ fn apply_rule_preview_ui(ui: &MainWindow, u: &rule_update::VerifiedUpdate) {
     if !p.domain_notes.is_empty() {
         lines.push(format!("白名单域名：{}", p.domain_notes.join("；")));
     }
-    lines.push(format!("签名校验通过 · 验签公钥指纹 {}", p.signer_fp));
+    lines.push(format!("签名校验通过 · 公钥指纹 {}", p.signer_fp));
     ui.set_rules_preview_text(lines.join("\n").into());
     ui.set_rules_has_preview(true);
     ui.set_settings_scroll_y(-520.0);
@@ -399,6 +399,27 @@ fn apply_diag_result(ui: &MainWindow, res: &diag::DiagResult, items: &[Item], ru
     ui.set_diag_has_result(true);
 }
 
+/// 发行商按完整单词匹配，避免搜索 “Intel” 误命中 “Artificial Intelligence”
+fn has_word_ci(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let h = hay.to_lowercase();
+    let n = needle.to_lowercase();
+    let mut start = 0usize;
+    while let Some(pos) = h[start..].find(&n) {
+        let a = start + pos;
+        let b = a + n.len();
+        let left_ok = h[..a].chars().next_back().is_none_or(|c| !c.is_ascii_alphanumeric());
+        let right_ok = h[b..].chars().next().is_none_or(|c| !c.is_ascii_alphanumeric());
+        if left_ok && right_ok {
+            return true;
+        }
+        start = a + h[a..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    false
+}
+
 /// 已安装软件弹窗：按搜索词筛选并写入列表
 fn fill_diag_apps(ui: &MainWindow, apps: &[util::InstalledApp], query: &str) {
     let q = query.trim().to_lowercase();
@@ -408,7 +429,7 @@ fn fill_diag_apps(ui: &MainWindow, apps: &[util::InstalledApp], query: &str) {
         .filter(|(_, a)| {
             q.is_empty()
                 || a.name.to_lowercase().contains(&q)
-                || a.publisher.to_lowercase().contains(&q)
+                || has_word_ci(&a.publisher, &q)
                 || a.path.to_lowercase().contains(&q)
         })
         .take(200)
@@ -761,25 +782,42 @@ fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
 
 /// 清理失效勾选并刷新底部批量操作条的文案
 fn sync_sel_ui(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
-    let n = {
+    let (n, preview) = {
         let mut s = state.lock().unwrap();
         let items = s.items.clone();
         s.selected.retain(|id| items.iter().any(|i| &i.id == id && is_selectable(i, rules)));
-        s.selected.len()
+        let names: Vec<String> = items.iter().filter(|i| s.selected.contains(&i.id)).map(|i| i.name.clone()).collect();
+        let preview = if names.len() > 2 {
+            format!("{} 等 {} 项", names[..2].join("、"), names.len())
+        } else {
+            names.join("、")
+        };
+        (s.selected.len(), preview)
     };
     ui.set_sel_count(n as i32);
-    ui.set_sel_text(if n == 0 { String::new() } else { format!("已选 {} 项可安装组件（仅 A 级且缺失/可更新的条目可勾选）", n) }.into());
+    ui.set_sel_text(
+        if n == 0 {
+            String::new()
+        } else {
+            format!("已选 {} 项可安装组件：{}（仅 A 级且缺失/可更新条目可勾选）", n, preview)
+        }
+        .into(),
+    );
     ui.set_sel_btn_label(if n == 0 { "安装所选".to_string() } else { format!("安装所选（{}）", n) }.into());
 }
 
 fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
-    let (rows, count, selectable, all_selected, query) = {
+    let (rows, count, selectable, all_selected, query, pending, pending_other) = {
         let s = state.lock().unwrap();
+        let q = s.query.trim().to_lowercase();
         let rows = build_rows(&s.items, rules, s.current_cat, s.filter, &s.selected, &s.query);
         let count = rows.len();
         let selectable = rows.iter().filter(|r| r.checkable).count();
         let all_selected = selectable > 0 && rows.iter().filter(|r| r.checkable).all(|r| r.checked);
-        (rows, count, selectable, all_selected, s.query.trim().to_string())
+        let visible_items: Vec<&Item> = s.items.iter().filter(|i| item_in_view(i, s.current_cat, s.filter, rules, &q)).collect();
+        let pending = visible_items.iter().filter(|i| matches!(i.status, Status::Missing | Status::Outdated)).count();
+        let pending_selectable = visible_items.iter().filter(|i| is_selectable(i, rules)).count();
+        (rows, count, selectable, all_selected, s.query.trim().to_string(), pending, pending.saturating_sub(pending_selectable))
     };
     let searching = !query.is_empty();
     ui.set_search_active(searching);
@@ -787,8 +825,30 @@ fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
         ui.set_cat_title(format!("搜索“{}”", query).into());
         ui.set_cat_desc("跨七大类搜索：匹配组件名称、分类、说明、检测依据与适用对象；点条目看详情，可安装项支持一键全选".into());
     }
+    ui.set_list_legend_1(
+        "A 级：可一键安装（官方来源、签名/哈希校验、装后复验）｜B 级：只给官方入口，需自行下载安装｜C 级：只读说明"
+            .into(),
+    );
+    let legend2 = if count == 0 && searching {
+        format!("搜索“{}”暂无匹配条目；A 级可一键安装，B 级只给官方入口，C 级只读说明。", query)
+    } else if pending == 0 {
+        format!("当前视图共 {} 项，没有缺失或可更新项；标签「常用」建议优先补齐，「按需」看具体场景，「特定」等对应软件报错再补。", count)
+    } else if selectable == 0 {
+        format!(
+            "当前视图待处理 {} 项，其中可一键安装 0 项；其余 {} 项为 B/C 级或仅提供官方入口，需手动处理。",
+            pending, pending_other
+        )
+    } else {
+        format!(
+            "当前视图待处理 {} 项，其中 A 级可一键装 {} 项，其余 {} 项为 B/C 级或仅提供官方入口；标签「常用」优先补，「按需」看场景，「特定」等报错再补。",
+            pending, selectable, pending_other
+        )
+    };
+    ui.set_list_legend_2(legend2.into());
     ui.set_select_all_visible(selectable > 0);
-    ui.set_select_all_label(if all_selected { "取消全选".to_string() } else { format!("全选可装（{}）", selectable) }.into());
+    ui.set_select_all_label(
+        if all_selected { format!("取消全选（{}）", selectable) } else { format!("全选可装（{}）", selectable) }.into(),
+    );
     ui.set_rows(ModelRc::new(VecModel::from(rows)));
     ui.set_cat_count_text(format!("当前显示 {} 项", count).into());
     sync_sel_ui(ui, state, rules);
@@ -819,6 +879,12 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
     push("架构", item.arch.clone());
     push("版本", item.version.clone());
     push("处置级别", format!("{} · {}", item.level.label(), item.level.risk()));
+    let how = match item.level {
+        Level::A => "本工具可在确认后直接下载安装（官方来源，签名/哈希校验，装后复验）",
+        Level::B => "本工具只提供官方页面入口，需自行下载安装，不提供一键安装",
+        Level::C => "只读说明，不提供安装",
+    };
+    push("操作方式", how.to_string());
     push("常见程度", tier_full(tier_key_for(rules, &item.id)).to_string());
     push("检测依据", item.basis.clone());
     push("安装位置", item.path.clone());
@@ -1237,6 +1303,11 @@ fn main() -> Result<(), slint::PlatformError> {
     ui.set_data_dir(root.to_string_lossy().to_string().into());
     ui.set_sys_info(util::os_info().into());
     ui.set_status_text("就绪：默认只读扫描，不会修改系统".into());
+    ui.set_list_legend_1(
+        "A 级：可一键安装（官方来源、签名/哈希校验、装后复验）｜B 级：只给官方入口，需自行下载安装｜C 级：只读说明"
+            .into(),
+    );
+    ui.set_list_legend_2("扫描后这里会汇总当前视图中可一键安装与仅提供官方入口的条目数量。".into());
     ui.set_cats(ModelRc::new(VecModel::from(build_cat_cards(&[]))));
     ui.set_rows(ModelRc::new(VecModel::from(Vec::<ItemRow>::new())));
     ui.set_summary_line(summary_line(&[]).into());
@@ -1533,6 +1604,8 @@ fn main() -> Result<(), slint::PlatformError> {
             ui.set_cat_desc("全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签".into());
             ui.set_page(1);
             refresh_rows(&ui, &state, &rules);
+            let total = state.lock().unwrap().items.len();
+            ui.set_status_text(format!("已清除搜索：显示全部组件（跨七大类，共 {} 项）", total).into());
         });
     }
 
@@ -1757,7 +1830,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if ui.get_busy() || ui.get_scanning() {
                 return;
             }
-            {
+            let (will_select, affected) = {
                 let mut s = state.lock().unwrap();
                 let (cat, filter) = (s.current_cat, s.filter);
                 let q = s.query.trim().to_lowercase();
@@ -1767,6 +1840,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .filter(|i| item_in_view(i, cat, filter, &rules, &q) && is_selectable(i, &rules))
                     .map(|i| i.id.clone())
                     .collect();
+                let affected = ids.len();
                 let all = !ids.is_empty() && ids.iter().all(|id| s.selected.contains(id));
                 for id in ids {
                     if all {
@@ -1775,8 +1849,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         s.selected.insert(id);
                     }
                 }
-            }
+                (!all, affected)
+            };
             refresh_rows(&ui, &state, &rules);
+            if will_select {
+                ui.set_status_text(format!("已全选当前视图 {} 项可安装组件，详见底部已选列表；可直接点「安装所选」预览并确认", affected).into());
+            } else {
+                ui.set_status_text("已取消当前视图的全选".into());
+            }
         });
     }
 
@@ -1867,6 +1947,23 @@ fn main() -> Result<(), slint::PlatformError> {
                 2 => "service",
                 _ => "exe",
             };
+            if name.trim().is_empty() {
+                ui.set_custom_msg("请先填写名称（例如：我的工具）".into());
+                ui.set_status_text("未添加：请填写自定义检测项名称".into());
+                return;
+            }
+            if target.trim().is_empty() {
+                ui.set_custom_msg(
+                    match kind {
+                        "dir" => "请先填写目录路径（例如：D:\\Tools\\MyApp）",
+                        "service" => "请先填写 Windows 服务名（例如：Spooler）",
+                        _ => "请先填写 exe 路径或文件名（例如：D:\\Tools\\app.exe）",
+                    }
+                    .into(),
+                );
+                ui.set_status_text("未添加：请填写检测目标".into());
+                return;
+            }
             match custom::add(&root, &name, kind, &target) {
                 Ok(e) => {
                     log_line(&root, &format!("[custom] 添加 {}（{}）目标={}", e.name, e.kind, e.target));
@@ -1980,9 +2077,33 @@ fn main() -> Result<(), slint::PlatformError> {
             match report::export(&root, &items, &rules) {
                 Ok((json, html, csv)) => {
                     log_line(&root, &format!("[report] 导出 {} 和 {} 和 {}", json.display(), html.display(), csv.display()));
+                    let dir = json.parent().map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| root.join("data").join("reports").to_string_lossy().to_string());
+                    ui.set_report_path(dir.clone().into());
+                    ui.set_report_open(true);
                     ui.set_status_text(format!("报告已导出：{}（含同名 HTML 与 CSV）", json.display()).into());
                 }
                 Err(e) => ui.set_status_text(format!("导出失败：{}", e).into()),
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        ui.on_close_report(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_report_open(false);
+            }
+        });
+    }
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        ui.on_open_report_dir(move || {
+            if let Some(ui) = ui_weak.upgrade() {
+                let dir = root.join("data").join("reports");
+                let _ = std::fs::create_dir_all(&dir);
+                util::open_dir(&dir);
+                ui.set_report_open(false);
+                ui.set_status_text(format!("已打开报告所在文件夹：{}", dir.display()).into());
             }
         });
     }
@@ -2018,8 +2139,16 @@ fn main() -> Result<(), slint::PlatformError> {
         let settings_store = settings_store.clone();
         ui.on_clear_cache(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
+            }
             let s = settings_store.lock().unwrap().clone();
             let d = settings::downloads_dir(&root, &s);
+            if cache_rows(&root, &d).is_empty() {
+                ui.set_status_text("下载缓存现在就是空的，无需清理".into());
+                refresh_cache_ui(&ui, &root, &settings_store);
+                return;
+            }
             let mut removed = 0;
             if let Ok(rd) = std::fs::read_dir(&d) {
                 for e in rd.flatten() {
@@ -2043,8 +2172,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let settings_store = settings_store.clone();
         ui.on_export_offline(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_busy() {
+            if ui.get_busy() || ui.get_scanning() {
                 ui.set_status_text("有任务在执行，请稍候".into());
+                return;
+            }
+            let set_check = settings_store.lock().unwrap().clone();
+            let base_check = settings::downloads_dir(&root, &set_check);
+            if cache_rows(&root, &base_check).is_empty() {
+                ui.set_status_text("下载缓存为空：先安装一个 A 级组件下载官方安装包，再导出离线包".into());
+                refresh_cache_ui(&ui, &root, &settings_store);
                 return;
             }
             ui.set_busy(true);
@@ -2941,6 +3077,16 @@ mod tests {
         assert_eq!(common_all.len(), 2, "常用全部应包含常用档位所有状态");
         let cat2 = build_rows(&items, &r, 2, 0, &sel, "");
         assert_eq!(cat2.len(), 1);
+    }
+
+    #[test]
+    fn publisher_word_match_avoids_substring_false_positive() {
+        assert!(has_word_ci("Intel Corporation", "intel"));
+        assert!(has_word_ci("NVIDIA", "nvidia"));
+        assert!(has_word_ci("英伟达有限公司", "英伟达"), "中文无空格也应按整词命中");
+        assert!(!has_word_ci("Artificial Intelligence Co., Ltd.", "intel"), "intel 不应命中 intelligence");
+        assert!(!has_word_ci("Intel", "int"), "发行商不支持半截词模糊匹配");
+        assert!(has_word_ci("Intel Corporation", "intel corporation"), "完整短语应命中");
     }
 
     #[test]
