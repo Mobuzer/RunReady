@@ -234,6 +234,23 @@ component MInput inherits Rectangle {
     }
 }
 
+component SwitchOff inherits Rectangle {
+    width: 34px;
+    height: 18px;
+    border-radius: 9px;
+    background: #e2e2e2;
+    Rectangle {
+        x: 2px;
+        y: 2px;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: #ffffff;
+        border-width: 1px;
+        border-color: #c8c8c8;
+    }
+}
+
 component CatCardView inherits Rectangle {
     in property <CatCard> card;
     in property <length> card-w: 340px;
@@ -994,6 +1011,23 @@ export component MainWindow inherits Window {
                             KVRow { k: "数据目录"; v: root.data-dir; }
                             KVRow { k: "下载缓存"; v: root.cache-size-text; }
                             KVRow { k: "下载偏好"; v: root.pref-summary; }
+                            HorizontalLayout {
+                                spacing: 10px;
+                                Text { text: "更新与统计"; font-size: 12px; color: #8a8a8a; width: 96px; vertical-alignment: center; }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "自动检查更新"; font-size: 12px; color: #444444; vertical-alignment: center; }
+                                    VerticalLayout { alignment: center; SwitchOff { } }
+                                    Text { text: "关闭"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    Text { text: "匿名统计"; font-size: 12px; color: #444444; vertical-alignment: center; }
+                                    VerticalLayout { alignment: center; SwitchOff { } }
+                                    Text { text: "关闭（固定关闭：不联网检查更新、不收集任何数据）"; font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                            }
                         }
                     }
                     Rectangle {
@@ -1004,9 +1038,9 @@ export component MainWindow inherits Window {
                         VerticalLayout {
                             padding-left: 18px;
                             padding-right: 18px;
-                            padding-top: 16px;
-                            padding-bottom: 16px;
-                            spacing: 9px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+                            spacing: 7px;
                             Text { text: "偏好设置"; font-size: 14px; font-weight: 700; color: #111111; }
                             Text { text: "仅保存在本机 data\\settings.json，只影响本工具的下载与缓存，不改动任何系统设置。"; font-size: 12px; color: #8a8a8a; }
                             Text { text: "下载目录（留空 = 默认 data\\downloads；缓存和离线包都使用这个目录）"; font-size: 12px; color: #444444; }
