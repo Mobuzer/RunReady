@@ -5,6 +5,7 @@ slint::include_modules!();
 
 mod custom;
 mod diag;
+mod drop_target;
 mod install;
 mod model;
 mod offline;
@@ -2022,6 +2023,83 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
             }
         }
+    }
+
+    // 让主窗口接受从资源管理器拖入的 exe / dll（软件诊断页）
+    // 注意：窗口句柄要等事件循环跑起来才可用，所以放到启动后的定时器里做
+    {
+        let ui_weak = ui.as_weak();
+        let st = state.clone();
+        let root_t = root.clone();
+        slint::Timer::single_shot(Duration::from_millis(250), move || {
+            use raw_window_handle::RawWindowHandle;
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let wh = ui.window().window_handle();
+            let Ok(raw) = raw_window_handle::HasWindowHandle::window_handle(&wh) else {
+                log_line(&root_t, "[diag] 文件拖入支持：未获取到窗口句柄");
+                return;
+            };
+            let RawWindowHandle::Win32(h) = raw.as_raw() else {
+                log_line(&root_t, "[diag] 文件拖入支持：非 Win32 窗口");
+                return;
+            };
+            let hwnd = h.hwnd.get();
+            let ui_weak_cb = ui.as_weak();
+            let st_cb = st.clone();
+            let ok = drop_target::install_file_drop(hwnd, move |path| {
+                let ui_weak = ui_weak_cb.clone();
+                let st = st_cb.clone();
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    let p = path.trim().trim_matches('"').to_string();
+                    let lower = p.to_ascii_lowercase();
+                    if !(lower.ends_with(".exe") || lower.ends_with(".dll")) {
+                        ui.set_diag_msg("只支持拖入 .exe 或 .dll 文件".into());
+                        ui.set_status_text("软件诊断：请拖入 .exe 或 .dll 文件".into());
+                        return;
+                    }
+                    if ui.get_busy() || ui.get_scanning() {
+                        ui.set_status_text("有任务在执行，请稍候再诊断".into());
+                        return;
+                    }
+                    ui.set_busy(true);
+                    ui.set_busy_text("正在分析拖入的程序…".into());
+                    ui.set_diag_msg("".into());
+                    ui.set_status_text("软件诊断：正在只读分析拖入的程序…".into());
+                    let ui_weak2 = ui.as_weak();
+                    let st2 = st.clone();
+                    std::thread::spawn(move || {
+                        let res = diag::analyze(Path::new(&p));
+                        let _ = ui_weak2.upgrade_in_event_loop(move |ui| {
+                            ui.set_busy(false);
+                            ui.set_busy_text("".into());
+                            match res {
+                                Ok(r) => {
+                                    let items = st2.lock().unwrap().items.clone();
+                                    apply_diag_result(&ui, &r, &items);
+                                    log_line(&resolve_root(), &format!("[diag] 拖入分析 {}：{}", r.path, r.summary));
+                                    ui.set_diag_msg("".into());
+                                    ui.set_status_text(format!("软件诊断完成：{}", r.summary).into());
+                                }
+                                Err(e) => {
+                                    ui.set_diag_msg(e.clone().into());
+                                    ui.set_status_text(format!("软件诊断：{}", e).into());
+                                }
+                            }
+                        });
+                    });
+                });
+            });
+            log_line(&root_t, &format!("[diag] 文件拖入支持：{}", if ok { "已启用" } else { "初始化失败（不影响选择文件诊断）" }));
+            // 调试用：REA_DEMO_DROP=<exe 路径> 投递一条 WM_DROPFILES，模拟资源管理器拖入文件（界面验收用）
+            if ok {
+                if let Ok(p) = std::env::var("REA_DEMO_DROP") {
+                    let path = p.trim().trim_matches('"').to_string();
+                    slint::Timer::single_shot(Duration::from_millis(3400), move || {
+                        let _ = drop_target::simulate_drop(hwnd, &path);
+                    });
+                }
+            }
+        });
     }
 
     // 调试用：REA_DEMO_OFFLINE_EXPORT=<目录> 启动时直接导出离线包；REA_DEMO_OFFLINE_IMPORT=<目录> 直接导入离线包

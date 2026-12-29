@@ -964,7 +964,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: "设置与信息"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "v1.0 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: "v1.1 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -989,7 +989,7 @@ export component MainWindow inherits Window {
                             spacing: 6px;
                             Text { text: "本机与规则库"; font-size: 14px; font-weight: 700; color: #111111; }
                             KVRow { k: "操作系统"; v: root.sys-info; }
-                            KVRow { k: "程序版本"; v: "v0.1.0（MVP 骨架）"; }
+                            KVRow { k: "程序版本"; v: "v1.1（绿色便携）"; }
                             KVRow { k: "规则库"; v: root.rules-version; }
                             KVRow { k: "数据目录"; v: root.data-dir; }
                             KVRow { k: "下载缓存"; v: root.cache-size-text; }
@@ -1115,7 +1115,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: "软件诊断"; font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: "选一个打不开的 exe：只读分析位数与依赖 DLL，找出可能缺少的运行库并定位到对应组件（不运行该程序、不联网、不上传）"; font-size: 12px; color: #8a8a8a; }
+                    Text { text: "选一个打不开的 exe（或直接拖进窗口）：只读分析位数与依赖 DLL，找出可能缺少的运行库并定位到对应组件（不运行该程序、不联网、不上传）"; font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 if root.diag-has-result : MButton { label: "重新选择 exe"; btn-w: 118px; btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-diag(); } }
@@ -1135,6 +1135,7 @@ export component MainWindow inherits Window {
                     Text { text: "读取 PE 头判断 32/64 位与是否 .NET 程序，解析普通导入表与延迟导入表；"; font-size: 12px; color: #777777; horizontal-alignment: center; }
                     Text { text: "在 exe 同目录与系统目录逐个查找 DLL，未找到或位数不符的会列出并映射到七大类组件。"; font-size: 12px; color: #777777; horizontal-alignment: center; }
                     Text { text: "只读分析：不运行该程序、不改动任何文件、不联网。"; font-size: 12px; color: #9a9a9a; horizontal-alignment: center; }
+                    Text { text: "除了点击选择，也可以把 exe / dll 从资源管理器直接拖进窗口"; font-size: 12px; color: #555555; horizontal-alignment: center; }
                     Rectangle { height: 8px; }
                     HorizontalLayout {
                         alignment: center;
