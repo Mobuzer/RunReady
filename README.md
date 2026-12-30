@@ -1,4 +1,4 @@
-# 运行环境集成助手（Runtime Env Assistant）
+# RunReady
 
 Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告诉你「缺什么、装什么、从哪装、装完怎么验」。
 原生 **Rust + Slint**，黑白极简界面；绿色便携运行时数据保存在程序目录 `data\`，安装到 `Program Files` 时自动改为 `%LOCALAPPDATA%\RuntimeEnvAssistant\`，无账号、无遥测、不上传清单。
@@ -28,7 +28,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 - **最近操作记录 / 离线缓存 / 设置与信息** 三页；**导出报告**（同时生成同名 `.json` / `.html` / `.csv` 到 `data\reports\`，完成后弹窗显示目录并可打开所在文件夹）。
 - **规则库在线检查更新（手动触发）**：设置页「规则库独立更新」新增「规则更新源」输入框（留空 = 未配置；远程必须 `https://`，仅 `127.0.0.1` / `localhost` 允许 http 调试）与「检查规则更新」按钮。点击后带超时与 2MB 上限拉取签名更新包，验签并展示版本/变更预览/指纹，用户点确认才应用（先备份旧规则再原子替换），**不自动检查、不静默应用**。本地导入签名包与在线拉取共用同一套验签、校验与应用逻辑。
 - **系统托盘**：关闭主窗口时隐藏到托盘并弹气泡提示；托盘图标使用 exe 内嵌图标，并按 Windows 浅色/深色应用主题自动切换主图标（黑色）或反白版（白色），主题变化与资源管理器重启后自动刷新；双击左键恢复主窗口，右键菜单提供「显示主窗口 / 退出程序」。
-- **绿色 / 安装双模式**：绿色便携版、NSIS 安装版（按用户安装到 `%LOCALAPPDATA%\RuntimeEnvAssistant`）、WiX MSI 安装版（per-machine 安装到 `Program Files\Runtime Environment Assistant`，运行时数据回退到 `%LOCALAPPDATA%\RuntimeEnvAssistant`，不往 Program Files 写数据）。
+- **绿色 / 安装双模式**：绿色便携版、NSIS 安装版（按用户安装到 `%LOCALAPPDATA%\RuntimeEnvAssistant`）、WiX MSI 安装版（per-machine 安装到 `Program Files\RunReady`，运行时数据回退到 `%LOCALAPPDATA%\RuntimeEnvAssistant`，不往 Program Files 写数据）。
 - **界面语言（简体中文 / English）**：安装时先选择语言。NSIS 安装器提供完整中英文界面（安装器自身随选择切换，并同步切换安装后快捷方式名称）；MSI 使用完全自定义的中英双语向导（首屏选择语言后，欢迎、选择安装位置、确认、进度、完成页与安装后快捷方式均使用所选语言）；程序启动读取安装目录 `language.txt`（或注册表 `Language`），选 English 后面板、托盘菜单、报告与提示均为纯英文，不夹杂中文；中文模式保持原样。绿色便携版可在 exe 同目录放一个内容为 `en` 或 `zh` 的 `language.txt` 切换。
 - **离线包**：离线缓存页可「导出离线包」（把已缓存的官方安装包复制到选定文件夹，并生成 `manifest.json` 哈希清单）和「导入离线包」（逐项校验条目、官方地址、文件名、大小、SHA-256 与数字签名，通过才写入缓存；被篡改或缺文件的一律拒绝并写日志）；缓存为空时导出/清理按钮置灰并提示先安装一个 A 级组件。
 - **日志滚动**：`logs\app-YYYYMMDD.log` 启动时自动清理 30 天前的旧日志。
@@ -36,7 +36,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 
 ## 当前实测情况（2026-12-30 更新）
 
-- **已走通的真实安装**：winget（7-Zip 26.6.0）、exe（.NET 8 Desktop Runtime，下载→签名→SHA-256→提权安装→复验通过）、**msi（XNA Framework 4.0 Refresh，微软官方 `xnafx40_redist.msi`，SHA-256 比对→msiexec 静默安装→复验 4.0.30901.0 通过）**、**dism（NetFx3，运行环境集成助手触发的 DISM 在 Windows Update 收尾后成功将 NetFx3 置为 Enabled，复扫显示已安装 3.5 (Release 0)，DISM 日志 `Reboot required=no`）**；112 磁盘不足失败提示仍保留并已验证。
+- **已走通的真实安装**：winget（7-Zip 26.6.0）、exe（.NET 8 Desktop Runtime，下载→签名→SHA-256→提权安装→复验通过）、**msi（XNA Framework 4.0 Refresh，微软官方 `xnafx40_redist.msi`，SHA-256 比对→msiexec 静默安装→复验 4.0.30901.0 通过）**、**dism（NetFx3，RunReady 触发的 DISM 在 Windows Update 收尾后成功将 NetFx3 置为 Enabled，复扫显示已安装 3.5 (Release 0)，DISM 日志 `Reboot required=no`）**；112 磁盘不足失败提示仍保留并已验证。
 - **未完成（最后阶段再做）**：干净 Win10/11 虚拟机 + 真实 U 盘离线端到端回归尚未执行（仅本机离线导出/导入与篡改拒绝验证）；程序发布也未进行（按要求只提交本地 Git）。
 - **安装包**：`data\build-installers.ps1` 可一次生成便携 zip、NSIS 安装 exe、WiX MSI 到 `dist\`；安装包尚未做代码签名（无证书），SmartScreen 可能提示未知发布者。
 - **自动检查更新 / 匿名统计**：仍固定关闭展示，不联网检查程序更新、不采集数据；规则库在线检查更新为手动按钮触发。

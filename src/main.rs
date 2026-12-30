@@ -1010,7 +1010,7 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
 fn copy_text_for_item(item: &Item) -> String {
     let cat = cat_def(item.category);
     let text = format!(
-        "【运行环境集成助手 · 检测信息】\n条目：{}（{}）\n分类：{} {}\n状态：{}\n架构：{}\n版本：{}\n级别：{}\n检测依据：{}\n路径：{}\n建议：{}",
+        "【RunReady · 检测信息】\n条目：{}（{}）\n分类：{} {}\n状态：{}\n架构：{}\n版本：{}\n级别：{}\n检测依据：{}\n路径：{}\n建议：{}",
         item.name, item.id, cat.code, cat.name, item.status.label(), item.arch,
         if item.version.is_empty() { "—" } else { &item.version }, item.level.label(), item.basis,
         if item.path.is_empty() { "—" } else { &item.path }, item.action

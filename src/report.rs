@@ -67,7 +67,7 @@ pub fn export(root: &Path, items: &[Item], rules: &Rules) -> Result<(PathBuf, Pa
         cats_json.push(serde_json::json!({ "id": c.id, "name": i18n::tx(c.name), "items": arr }));
     }
     let json = serde_json::json!({
-        "tool": i18n::tr("运行环境集成助手", "Runtime Environment Assistant"),
+        "tool": "RunReady",
         "version": env!("CARGO_PKG_VERSION"),
         "time": time_str,
         "machine": { "name": host, "os": os },
@@ -143,7 +143,7 @@ td{{padding:9px 10px;border-bottom:1px solid #efefef;vertical-align:top;}}
         }
         let _ = write!(h, "</table>");
     }
-    let foot = if i18n::is_en() { "Exported by Runtime Environment Assistant · Read-only results only · No telemetry, no uploads" } else { "由「运行环境集成助手」导出 · 本报告仅包含只读检测结果 · 默认无遥测、不上传" };
+    let foot = if i18n::is_en() { "Exported by RunReady · Read-only results only · No telemetry, no uploads" } else { "由 RunReady 导出 · 本报告仅包含只读检测结果 · 默认无遥测、不上传" };
     let _ = write!(h, "<div class=\"foot\">{}</div></body></html>", foot);
     let html_path = dir.join(format!("report-{}.html", ts));
     std::fs::write(&html_path, h).map_err(|e| i18n::tx(&format!("写 HTML 报告失败：{}", e)))?;

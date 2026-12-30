@@ -2,7 +2,7 @@
 name = "runtime-env-assistant"
 version = "1.2.0"
 edition = "2021"
-description = "运行环境集成助手 —— Windows 运行依赖只读检测与官方安全补齐工具"
+description = "RunReady —— Windows 运行依赖只读检测与官方安全补齐工具"
 build = "build.rs"
 
 [dependencies]

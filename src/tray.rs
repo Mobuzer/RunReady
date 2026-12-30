@@ -118,7 +118,7 @@ unsafe fn make_nid(hwnd: HWND, icon: HICON) -> NOTIFYICONDATAW {
     nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     nid.uCallbackMessage = WM_TRAY_CALLBACK;
     nid.hIcon = icon;
-    copy_wide(&mut nid.szTip, crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
+    copy_wide(&mut nid.szTip, "RunReady");
     nid
 }
 
@@ -138,7 +138,7 @@ unsafe fn remove_icon(hwnd: HWND) {
 unsafe fn show_balloon(hwnd: HWND, icon: HICON) {
     let mut nid = make_nid(hwnd, icon);
     nid.uFlags = NIF_INFO;
-    copy_wide(&mut nid.szInfoTitle, crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
+    copy_wide(&mut nid.szInfoTitle, "RunReady");
     copy_wide(
         &mut nid.szInfo,
         crate::i18n::tr(
@@ -261,7 +261,7 @@ pub fn spawn() -> (Tray, Receiver<TrayEvent>) {
         .spawn(move || unsafe {
             let hinst = GetModuleHandleW(std::ptr::null());
             let class_name = to_wide("ReaTrayWindow");
-            let win_title = to_wide(crate::i18n::tr("运行环境集成助手", "Runtime Environment Assistant"));
+            let win_title = to_wide("RunReady");
             let wc = WNDCLASSEXW {
                 cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
                 style: 0,

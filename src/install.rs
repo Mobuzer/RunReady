@@ -165,7 +165,7 @@ fn run_elevated(file: &str, args: &[String], marker: &Path) -> Result<(i32, Stri
         format!("@({})", args.iter().map(|a| ps_quote(a)).collect::<Vec<_>>().join(","))
     };
     let inner = format!(
-        "$ErrorActionPreference = 'Continue'\n$rp = '未创建（未知原因）'\ntry {{ Checkpoint-Computer -Description '运行环境集成助手 安装前' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; $rp = '已创建' }} catch {{ $rp = '未创建：' + $_.Exception.Message }}\ntry {{ Set-Content -LiteralPath {} -Value $rp -Encoding UTF8 }} catch {{}}\ntry {{ $p = Start-Process -FilePath {} -ArgumentList {} -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 9009 }}",
+        "$ErrorActionPreference = 'Continue'\n$rp = '未创建（未知原因）'\ntry {{ Checkpoint-Computer -Description 'RunReady 安装前' -RestorePointType 'MODIFY_SETTINGS' -ErrorAction Stop; $rp = '已创建' }} catch {{ $rp = '未创建：' + $_.Exception.Message }}\ntry {{ Set-Content -LiteralPath {} -Value $rp -Encoding UTF8 }} catch {{}}\ntry {{ $p = Start-Process -FilePath {} -ArgumentList {} -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ exit 9009 }}",
         ps_quote(&marker.to_string_lossy()),
         ps_quote(file),
         args_ps

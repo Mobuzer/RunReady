@@ -1,11 +1,11 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
   <Product Id="*"
-           Name="Runtime Environment Assistant"
+           Name="RunReady"
            Language="2052"
            Codepage="936"
            Version="$(var.Version)"
-           Manufacturer="RuntimeEnvAssistant"
+           Manufacturer="RunReady"
            UpgradeCode="A49C0183-F81C-4DE2-91F5-3D2784D18E2D">
     <Package InstallerVersion="500"
              Compressed="yes"
@@ -13,7 +13,7 @@
              Platform="x64"
              Languages="2052"
              SummaryCodepage="936" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of Runtime Environment Assistant is already installed. Uninstall it first." />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of RunReady is already installed. Uninstall it first." />
     <MediaTemplate EmbedCab="yes" />
 
     <Icon Id="AppIcon.ico" SourceFile="$(var.IconPath)" />
@@ -46,10 +46,10 @@
       </Dialog>
 
       <!-- 中文向导 -->
-      <Dialog Id="WelcomeZh" Width="370" Height="270" Title="运行环境集成助手 安装">
-        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="欢迎安装 运行环境集成助手" />
+      <Dialog Id="WelcomeZh" Width="370" Height="270" Title="RunReady 安装">
+        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="欢迎安装 RunReady" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="130" Text="本向导将把 运行环境集成助手 安装到你的电脑。&#xD;&#xA;&#xD;&#xA;它用于只读检测 Windows 运行环境，并从官方来源&#xD;&#xA;安全补齐缺失的运行库和组件。&#xD;&#xA;&#xD;&#xA;点击“下一步”继续。" />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="130" Text="本向导将把 RunReady 安装到你的电脑。&#xD;&#xA;&#xD;&#xA;它用于只读检测 Windows 运行环境，并从官方来源&#xD;&#xA;安全补齐缺失的运行库和组件。&#xD;&#xA;&#xD;&#xA;点击“下一步”继续。" />
         <Control Id="Next" Type="PushButton" X="246" Y="243" Width="52" Height="17" Default="yes" Text="下一步">
           <Publish Event="NewDialog" Value="InstallDirZh">1</Publish>
         </Control>
@@ -61,7 +61,7 @@
       <Dialog Id="InstallDirZh" Width="370" Height="270" Title="选择安装位置">
         <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="选择安装位置" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="40" Text="将 运行环境集成助手 安装到下面的文件夹。&#xD;&#xA;可直接修改路径，或点击“下一步”使用默认位置。" />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="40" Text="将 RunReady 安装到下面的文件夹。&#xD;&#xA;可直接修改路径，或点击“下一步”使用默认位置。" />
         <Control Id="FolderLabel" Type="Text" X="20" Y="120" Width="330" Height="17" Text="安装文件夹：" />
         <Control Id="FolderEdit" Type="Edit" X="20" Y="140" Width="330" Height="18" Property="INSTALLFOLDER" Text="[INSTALLFOLDER]" />
         <Control Id="Note" Type="Text" X="20" Y="168" Width="330" Height="30" Text="需要管理员权限，文件会复制到所选目录。" />
@@ -92,8 +92,8 @@
         </Control>
       </Dialog>
 
-      <Dialog Id="ProgressZh" Width="370" Height="270" Title="正在安装 运行环境集成助手" Modeless="yes">
-        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="正在安装 运行环境集成助手" />
+      <Dialog Id="ProgressZh" Width="370" Height="270" Title="正在安装 RunReady" Modeless="yes">
+        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="正在安装 RunReady" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
         <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="34" Text="正在复制文件并写入设置，请稍候…" />
         <Control Id="Progress" Type="ProgressBar" X="20" Y="112" Width="330" Height="10" ProgressBlocks="yes" />
@@ -106,7 +106,7 @@
       <Dialog Id="FinishZh" Width="370" Height="270" Title="安装完成">
         <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="安装完成" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="90" Text="运行环境集成助手 已安装完成。&#xD;&#xA;&#xD;&#xA;安装位置：[INSTALLFOLDER]&#xD;&#xA;桌面和开始菜单已创建快捷方式。" />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="90" Text="RunReady 已安装完成。&#xD;&#xA;&#xD;&#xA;安装位置：[INSTALLFOLDER]&#xD;&#xA;桌面和开始菜单已创建快捷方式。" />
         <Control Id="Finish" Type="PushButton" X="246" Y="243" Width="64" Height="17" Default="yes" Text="完成">
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
@@ -125,10 +125,10 @@
       </Dialog>
 
       <!-- English wizard -->
-      <Dialog Id="WelcomeEn" Width="370" Height="270" Title="Runtime Environment Assistant Setup">
-        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Welcome to Runtime Environment Assistant Setup" />
+      <Dialog Id="WelcomeEn" Width="370" Height="270" Title="RunReady Setup">
+        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Welcome to RunReady Setup" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="130" Text="This wizard will install Runtime Environment Assistant&#xD;&#xA;on your computer.&#xD;&#xA;&#xD;&#xA;It checks Windows runtime components read-only and safely&#xD;&#xA;installs missing ones from official sources.&#xD;&#xA;&#xD;&#xA;Click Next to continue." />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="130" Text="This wizard will install RunReady&#xD;&#xA;on your computer.&#xD;&#xA;&#xD;&#xA;It checks Windows runtime components read-only and safely&#xD;&#xA;installs missing ones from official sources.&#xD;&#xA;&#xD;&#xA;Click Next to continue." />
         <Control Id="Next" Type="PushButton" X="236" Y="243" Width="62" Height="17" Default="yes" Text="Next">
           <Publish Event="NewDialog" Value="InstallDirEn">1</Publish>
         </Control>
@@ -140,7 +140,7 @@
       <Dialog Id="InstallDirEn" Width="370" Height="270" Title="Choose install location">
         <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Choose install location" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="48" Text="Runtime Environment Assistant will be installed in this folder.&#xD;&#xA;Edit the path if needed, or click Next to keep the default." />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="48" Text="RunReady will be installed in this folder.&#xD;&#xA;Edit the path if needed, or click Next to keep the default." />
         <Control Id="FolderLabel" Type="Text" X="20" Y="120" Width="330" Height="17" Text="Install folder:" />
         <Control Id="FolderEdit" Type="Edit" X="20" Y="140" Width="330" Height="18" Property="INSTALLFOLDER" Text="[INSTALLFOLDER]" />
         <Control Id="Note" Type="Text" X="20" Y="168" Width="330" Height="42" Text="Administrator rights are required.&#xD;&#xA;Files will be copied to the selected folder." />
@@ -171,8 +171,8 @@
         </Control>
       </Dialog>
 
-      <Dialog Id="ProgressEn" Width="370" Height="270" Title="Installing Runtime Environment Assistant" Modeless="yes">
-        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Installing Runtime Environment Assistant" />
+      <Dialog Id="ProgressEn" Width="370" Height="270" Title="Installing RunReady" Modeless="yes">
+        <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Installing RunReady" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
         <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="34" Text="Copying files and writing settings. Please wait..." />
         <Control Id="Progress" Type="ProgressBar" X="20" Y="112" Width="330" Height="10" ProgressBlocks="yes" />
@@ -185,7 +185,7 @@
       <Dialog Id="FinishEn" Width="370" Height="270" Title="Installation complete">
         <Control Id="Title" Type="Text" X="20" Y="15" Width="330" Height="22" Text="Installation complete" />
         <Control Id="Line" Type="Line" X="0" Y="46" Width="370" Height="0" />
-        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="100" Text="Runtime Environment Assistant has been installed.&#xD;&#xA;&#xD;&#xA;Install location: [INSTALLFOLDER]&#xD;&#xA;Shortcuts were created on the desktop and in the Start menu." />
+        <Control Id="Body" Type="Text" X="20" Y="64" Width="330" Height="100" Text="RunReady has been installed.&#xD;&#xA;&#xD;&#xA;Install location: [INSTALLFOLDER]&#xD;&#xA;Shortcuts were created on the desktop and in the Start menu." />
         <Control Id="Finish" Type="PushButton" X="236" Y="243" Width="62" Height="17" Default="yes" Text="Finish">
           <Publish Event="EndDialog" Value="Return">1</Publish>
         </Control>
@@ -214,7 +214,7 @@
 
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramFiles64Folder">
-        <Directory Id="INSTALLFOLDER" Name="Runtime Environment Assistant">
+        <Directory Id="INSTALLFOLDER" Name="RunReady">
           <Component Id="MainExe" Guid="C6CC2522-FAE2-4C72-99FA-F03948F308F1" Win64="yes">
             <File Id="MainExeFile" Source="$(var.StageDir)\runtime-env-assistant.exe" KeyPath="yes" />
             <File Id="ReadmeFile" Source="$(var.StageDir)\README.md" />
@@ -240,11 +240,11 @@
       </Directory>
 
       <Directory Id="ProgramMenuFolder">
-        <Directory Id="AppProgramMenuDirZh" Name="运行环境集成助手">
+        <Directory Id="AppProgramMenuDirZh" Name="RunReady">
           <Component Id="StartMenuShortcutZh" Guid="A7D0B401-3C22-4B13-9E21-2D8F1A6C7B01" Win64="yes">
             <Condition>APP_LANG = "zh"</Condition>
             <Shortcut Id="StartMenuLinkZh"
-                      Name="运行环境集成助手"
+                      Name="RunReady"
                       Description="Windows 运行环境只读检测与官方安装"
                       Target="[INSTALLFOLDER]runtime-env-assistant.exe"
                       WorkingDirectory="INSTALLFOLDER"
@@ -253,11 +253,11 @@
             <RegistryValue Root="HKCU" Key="Software\RuntimeEnvAssistant" Name="StartMenuShortcut" Type="integer" Value="1" />
           </Component>
         </Directory>
-        <Directory Id="AppProgramMenuDirEn" Name="Runtime Environment Assistant">
+        <Directory Id="AppProgramMenuDirEn" Name="RunReady">
           <Component Id="StartMenuShortcutEn" Guid="B8E1C502-4D33-4C24-8F32-3E9A2B7D8C02" Win64="yes">
             <Condition>APP_LANG = "en"</Condition>
             <Shortcut Id="StartMenuLinkEn"
-                      Name="Runtime Environment Assistant"
+                      Name="RunReady"
                       Description="Read-only Windows runtime check and official install helper"
                       Target="[INSTALLFOLDER]runtime-env-assistant.exe"
                       WorkingDirectory="INSTALLFOLDER"
@@ -272,7 +272,7 @@
         <Component Id="DesktopShortcutZh" Guid="C9F2D603-5E44-4D35-9043-4FAB3C8E9D03" Win64="yes">
             <Condition>APP_LANG = "zh"</Condition>
           <Shortcut Id="DesktopLinkZh"
-                    Name="运行环境集成助手"
+                    Name="RunReady"
                     Description="Windows 运行环境只读检测与官方安装"
                     Target="[INSTALLFOLDER]runtime-env-assistant.exe"
                     WorkingDirectory="INSTALLFOLDER"
@@ -282,7 +282,7 @@
         <Component Id="DesktopShortcutEn" Guid="DA03E704-6F55-4E46-A154-5ABC4D9FAE04" Win64="yes">
             <Condition>APP_LANG = "en"</Condition>
           <Shortcut Id="DesktopLinkEn"
-                    Name="Runtime Environment Assistant"
+                    Name="RunReady"
                     Description="Read-only Windows runtime check and official install helper"
                     Target="[INSTALLFOLDER]runtime-env-assistant.exe"
                     WorkingDirectory="INSTALLFOLDER"
@@ -292,7 +292,7 @@
       </Directory>
     </Directory>
 
-    <Feature Id="MainFeature" Title="Runtime Environment Assistant" Description="Read-only runtime check and official install helper" Level="1">
+    <Feature Id="MainFeature" Title="RunReady" Description="Read-only runtime check and official install helper" Level="1">
       <ComponentRef Id="MainExe" />
       <ComponentRef Id="RulesFile" />
       <ComponentRef Id="DocsFiles" />
