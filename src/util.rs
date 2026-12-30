@@ -396,6 +396,168 @@ pub struct InstalledApp {
     pub path: String,
 }
 
+/// 把 Windows HICON 转成 Slint RGBA 图像（列表里显示 32px 软件图标）
+#[cfg(windows)]
+unsafe fn hicon_to_slint_image(hicon: *mut core::ffi::c_void) -> Option<slint::Image> {
+    use windows_sys::Win32::Graphics::Gdi::{
+        CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, GetObjectW, ReleaseDC, BITMAP, BITMAPINFO,
+        BITMAPINFOHEADER, DIB_RGB_COLORS, HGDIOBJ,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetIconInfo, ICONINFO};
+
+    let mut ii: ICONINFO = std::mem::zeroed();
+    if GetIconInfo(hicon, &mut ii) == 0 {
+        return None;
+    }
+    let result = (|| {
+        if ii.hbmColor.is_null() {
+            return None;
+        }
+        let mut bm: BITMAP = std::mem::zeroed();
+        if GetObjectW(
+            ii.hbmColor as HGDIOBJ,
+            std::mem::size_of::<BITMAP>() as i32,
+            &mut bm as *mut _ as *mut core::ffi::c_void,
+        ) == 0
+        {
+            return None;
+        }
+        let (w, h) = (bm.bmWidth, bm.bmHeight);
+        if !(1..=256).contains(&w) || !(1..=256).contains(&h) {
+            return None;
+        }
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return None;
+        }
+        let memdc = CreateCompatibleDC(screen);
+        if memdc.is_null() {
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader = BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w,
+            biHeight: -h,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: 0,
+            biSizeImage: 0,
+            biXPelsPerMeter: 0,
+            biYPelsPerMeter: 0,
+            biClrUsed: 0,
+            biClrImportant: 0,
+        };
+        let n = (w * h) as usize;
+        let mut bgra = vec![0u8; n * 4];
+        let lines = GetDIBits(
+            memdc,
+            ii.hbmColor,
+            0,
+            h as u32,
+            bgra.as_mut_ptr() as *mut core::ffi::c_void,
+            &mut bmi,
+            DIB_RGB_COLORS,
+        );
+        if lines == 0 {
+            DeleteDC(memdc);
+            ReleaseDC(std::ptr::null_mut(), screen);
+            return None;
+        }
+        // 老式 32 位图标有时整张 alpha 都是 0，这时用 AND 掩码还原透明度
+        let any_alpha = bgra.chunks_exact(4).any(|p| p[3] != 0);
+        if !any_alpha {
+            if !ii.hbmMask.is_null() {
+                let mut mbmi = bmi;
+                mbmi.bmiHeader.biWidth = w;
+                mbmi.bmiHeader.biHeight = -h;
+                let mut mask = vec![0u8; n * 4];
+                let mlines = GetDIBits(
+                    memdc,
+                    ii.hbmMask,
+                    0,
+                    h as u32,
+                    mask.as_mut_ptr() as *mut core::ffi::c_void,
+                    &mut mbmi,
+                    DIB_RGB_COLORS,
+                );
+                if mlines > 0 {
+                    for i in 0..n {
+                        bgra[i * 4 + 3] = if mask[i * 4] > 127 { 0 } else { 255 };
+                    }
+                }
+            }
+            if !bgra.chunks_exact(4).any(|p| p[3] != 0) {
+                for p in bgra.chunks_exact_mut(4) {
+                    p[3] = 255;
+                }
+            }
+        }
+        DeleteDC(memdc);
+        ReleaseDC(std::ptr::null_mut(), screen);
+        let mut buf = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(w as u32, h as u32);
+        let out = buf.make_mut_slice();
+        for (i, p) in bgra.chunks_exact(4).enumerate() {
+            out[i] = slint::Rgba8Pixel::new(p[2], p[1], p[0], p[3]);
+        }
+        Some(slint::Image::from_rgba8(buf))
+    })();
+    if !ii.hbmColor.is_null() {
+        DeleteObject(ii.hbmColor as HGDIOBJ);
+    }
+    if !ii.hbmMask.is_null() {
+        DeleteObject(ii.hbmMask as HGDIOBJ);
+    }
+    result
+}
+
+#[cfg(windows)]
+pub fn load_exe_icon(path: &str) -> Option<slint::Image> {
+    use windows_sys::Win32::UI::Shell::{SHGetFileInfoW, SHFILEINFOW, SHGFI_ICON, SHGFI_LARGEICON};
+    use windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon;
+    let wide: Vec<u16> = OsStr::new(path).encode_wide().chain(Some(0)).collect();
+    unsafe {
+        let mut sfi: SHFILEINFOW = std::mem::zeroed();
+        let ok = SHGetFileInfoW(
+            wide.as_ptr(),
+            0,
+            &mut sfi,
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_ICON | SHGFI_LARGEICON,
+        );
+        if ok == 0 || sfi.hIcon.is_null() {
+            return None;
+        }
+        let img = hicon_to_slint_image(sfi.hIcon);
+        DestroyIcon(sfi.hIcon);
+        img
+    }
+}
+
+#[cfg(not(windows))]
+pub fn load_exe_icon(_path: &str) -> Option<slint::Image> {
+    None
+}
+
+// 图标缓存：已安装软件弹窗搜索过滤时会反复调用，避免每次按键都重新提取图标
+// Slint Image 只在界面线程使用，因此用线程本地缓存。
+thread_local! {
+    static ICON_CACHE: std::cell::RefCell<std::collections::HashMap<String, slint::Image>> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+pub fn cached_exe_icon(path: &str) -> slint::Image {
+    if let Some(img) = ICON_CACHE.with(|c| c.borrow().get(path).cloned()) {
+        return img;
+    }
+    let img = load_exe_icon(path).unwrap_or_default();
+    ICON_CACHE.with(|c| {
+        c.borrow_mut().insert(path.to_string(), img.clone());
+    });
+    img
+}
+
 fn expand_env_simple(s: &str) -> String {
     let mut out = String::new();
     let mut rest = s;

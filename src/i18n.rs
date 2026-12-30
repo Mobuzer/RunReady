@@ -315,26 +315,31 @@ fn normalize_punct(s: &str) -> String {
         .to_string()
 }
 
+fn has_wide_punct(s: &str) -> bool {
+    s.chars().any(|c| matches!(c, '：' | '，' | '；' | '。' | '（' | '）' | '「' | '」' | '“' | '”' | '！' | '？' | '　'))
+}
+
 /// `strip_residual` 为 true 时（顶层界面文本）兜底清除残留中文；
 /// 模板/列表参数为 false 时保留原始文本，避免把路径、软件名里的中文误删。
 fn translate_inner(s: &str, strip_residual: bool) -> String {
-    if !has_cjk(s) {
+    if !has_cjk(s) && !has_wide_punct(s) && !s.contains('、') {
         return s.to_string();
     }
     let cat = catalog();
     if let Some(en) = cat.exact.get(s) {
         return en.clone();
     }
+    // 列表连接（如 "A、B、C"）必须在模板匹配之前拆开：
+    // 否则通用模板 `{}（{}）` 会先把整串当成带括号的单个短语拆坏。
+    if s.contains('、') {
+        let parts: Vec<String> = s.split('、').map(|p| translate_inner(p, false)).collect();
+        return parts.join(", ");
+    }
     for t in &cat.templates {
         if let Some(caps) = match_template(s, t) {
             let args: Vec<String> = caps.iter().map(|c| translate_inner(c, false)).collect();
             return fill_template(&t.en, &args);
         }
-    }
-    // 列表连接（如 "A、B、C"）
-    if s.contains('、') {
-        let parts: Vec<String> = s.split('、').map(|p| translate_inner(p, false)).collect();
-        return parts.join(", ");
     }
     let mut out = s.to_string();
     for (zh, en) in &cat.phrases {
@@ -383,6 +388,19 @@ mod tests {
         assert_eq!(translate_inner("Visual C++ 2015", false), "Visual C++ 2015");
         assert_eq!(translate_inner("缺失", false), "Missing");
         ENGLISH.store(false, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn translate_rule_component_names() {
+        assert_eq!(translate_inner("Visual C++ 2012 运行库（x64）", true), "Visual C++ 2012 Runtime (x64)");
+        assert_eq!(
+            translate_inner("缺失：Visual C++ 2012 运行库（x64）、Visual C++ 2012 运行库（x86）", true),
+            "Missing: Visual C++ 2012 Runtime (x64), Visual C++ 2012 Runtime (x86)"
+        );
+        assert_eq!(
+            translate_inner(".NET 8 ASP.NET Core Runtime（x64）", true),
+            ".NET 8 ASP.NET Core Runtime (x64)"
+        );
     }
 
     #[test]

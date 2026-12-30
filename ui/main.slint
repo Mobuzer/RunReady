@@ -100,6 +100,7 @@ export struct AppRow {
     name: string,
     meta: string,
     path: string,
+    icon: image,
 }
 
 // ───────────── 基础组件（黑白极简） ─────────────
@@ -590,6 +591,7 @@ export component MainWindow inherits Window {
     in-out property <string> rules-msg;
     in-out property <[RuleUpdateRow]> rules-update-rows;
     in-out property <bool> rules-has-updates: false;
+    in-out property <bool> rules-busy: false;
     in-out property <string> rules-preview-title;
     in-out property <string> rules-preview-text;
     in-out property <length> settings-scroll-y: 0px;
@@ -660,6 +662,7 @@ export component MainWindow inherits Window {
                 padding-left: 28px;
                 padding-right: 28px;
                 spacing: 10px;
+                cross-axis-alignment: center;
                 // 品牌标记：黑色细线条主图标（与程序图标同一图形）
                 VerticalLayout {
                     alignment: center;
@@ -799,6 +802,7 @@ export component MainWindow inherits Window {
                         width: 100%;
                         VerticalLayout {
                             spacing: 5px;
+                            padding-right: 14px;
                             alignment: start;
                             for q in root.queue-rows : HorizontalLayout {
                                 height: 28px;
@@ -823,18 +827,19 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[0].id); } }
-                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[1].id); } }
-                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[2].id); } }
-                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[3].id); } }
+                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[0].id); } }
+                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[1].id); } }
+                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[2].id); } }
+                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[3].id); } }
                     }
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[4].id); } }
-                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[5].id); } }
-                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 36px) / 4; clicked => { root.open-cat(root.cats[6].id); } }
+                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[4].id); } }
+                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[5].id); } }
+                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[6].id); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
@@ -929,6 +934,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     for r in root.rows : ItemCardView {
                         item: r;
                         activated(idx) => { root.open-item(idx); }
@@ -990,6 +996,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     alignment: start;
                     for h in root.history-rows : Rectangle {
                         height: 74px;
@@ -1077,6 +1084,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     alignment: start;
                     for c in root.cache-rows : Rectangle {
                         height: 76px;
@@ -1128,6 +1136,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     alignment: start;
                     Rectangle {
                         border-radius: 12px;
@@ -1150,10 +1159,10 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
+                                cross-axis-alignment: center;
                                 Text { text: (I18n.en ? "App updates" : "程序更新"); font-size: 12px; color: #8a8a8a; width: (I18n.en ? 150px : 96px); vertical-alignment: center; }
-                                MButton { label: root.app-update-check-label; btn-w: (I18n.en ? 136px : 92px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.app-update-busy; clicked => { root.check-app-update(); } }
+                                MButton { label: root.app-update-available ? (I18n.en ? "Update" : "更新") : root.app-update-check-label; primary: root.app-update-available; btn-w: (I18n.en ? 136px : 92px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.app-update-busy; clicked => { if root.app-update-available { root.apply-app-update(); } else { root.check-app-update(); } } }
                                 if root.app-update-version-text != "" : Text { text: root.app-update-version-text; font-size: 12px; color: #444444; vertical-alignment: center; }
-                                if root.app-update-available : MButton { label: (I18n.en ? "Update" : "更新"); primary: true; btn-w: (I18n.en ? 76px : 62px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.app-update-busy; clicked => { root.apply-app-update(); } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                         }
@@ -1207,6 +1216,7 @@ export component MainWindow inherits Window {
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
+                                cross-axis-alignment: center;
                                 MButton { label: (I18n.en ? "Check rule updates" : "检查规则更新"); primary: !root.rules-has-updates; btn-w: (I18n.en ? 160px : 116px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
                                 if root.rules-has-updates : MButton { label: (I18n.en ? "One-click update" : "一键更新"); primary: true; btn-w: (I18n.en ? 148px : 86px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
                                 Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
@@ -1234,6 +1244,7 @@ export component MainWindow inherits Window {
                                             padding-left: 12px;
                                             padding-right: 10px;
                                             spacing: 10px;
+                                            cross-axis-alignment: center;
                                             VerticalLayout {
                                                 horizontal-stretch: 1;
                                                 alignment: center;
@@ -1330,6 +1341,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 10px;
                     padding-bottom: 8px;
+                    padding-right: 14px;
                     alignment: start;
                     Rectangle {
                         border-radius: 12px;
@@ -1477,6 +1489,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
+                                padding-right: 14px;
                                 for f in root.detail-rows : KVRow { k: f.label; v: f.value; kw: (I18n.en ? 138px : 96px); row-h: (I18n.en ? 50px : 30px); }
                             }
                         }
@@ -1550,7 +1563,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 6px;
-                                padding-right: 6px;
+                                padding-right: 14px;
                                 alignment: start;
                                 for r in root.custom-rows : Rectangle {
                                     height: 44px;
@@ -1639,6 +1652,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
+                                padding-right: 14px;
                                 for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? (I18n.en ? 200px : 190px) : (I18n.en ? 164px : 96px); row-h: (I18n.en ? 32px : 30px); }
                             }
                         }
@@ -1754,6 +1768,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 6px;
+                                padding-right: 14px;
                                 for a in root.diag-app-rows : Rectangle {
                                     height: 54px;
                                     border-radius: 9px;
@@ -1768,6 +1783,8 @@ export component MainWindow inherits Window {
                                         padding-left: 14px;
                                         padding-right: 14px;
                                         spacing: 10px;
+                                        cross-axis-alignment: center;
+                                        Image { source: a.icon; width: 30px; height: 30px; }
                                         VerticalLayout {
                                             horizontal-stretch: 1;
                                             alignment: center;

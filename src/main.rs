@@ -354,16 +354,16 @@ fn apply_rule_preview_ui(ui: &MainWindow, current: &Rules, u: &rule_update::Veri
         .iter()
         .map(|it| RuleUpdateRow {
             id: it.id.clone().into(),
-            title: format!("{}（{}）", it.name, it.id).into(),
-            detail: it.detail.clone().into(),
+            title: i18n::tx(&format!("{}（{}）", it.name, it.id)).into(),
+            detail: i18n::tx(&it.detail).into(),
             action: i18n::tx(&it.action_label).into(),
         })
         .collect();
     if rows.is_empty() && p.old_version != p.new_version {
         rows.push(RuleUpdateRow {
             id: "".into(),
-            title: format!("规则库版本 v{} → v{}", p.old_version, p.new_version).into(),
-            detail: "版本与元信息更新".into(),
+            title: i18n::tx(&(format!("规则库版本 v{} → v{}", p.old_version, p.new_version))).into(),
+            detail: i18n::tx(&("版本与元信息更新")).into(),
             action: i18n::tx(&("更新")).into(),
         });
     }
@@ -378,16 +378,16 @@ fn apply_rule_preview_ui(ui: &MainWindow, current: &Rules, u: &rule_update::Veri
             row_count
         ))).into());
     let mut lines: Vec<String> = Vec::new();
-    lines.push(format!(
+    lines.push(i18n::tx(&format!(
         "组件 {} → {} 项；变更 {} / 新增 {} / 移除 {}",
         p.components_before, p.components_after, p.changed.len(), p.added.len(), p.removed.len()
-    ));
+    )));
     if !p.domain_notes.is_empty() {
-        lines.push(format!("官方域名白名单：{}", p.domain_notes.join("；")));
+        let notes = p.domain_notes.iter().map(|s| i18n::tx(s)).collect::<Vec<_>>().join("; ");
+        lines.push(i18n::tx(&(format!("官方域名白名单：{}", notes))));
     }
-    lines.push(format!("签名校验通过 · 公钥指纹 {}", p.signer_fp));
-    ui.set_rules_preview_text(i18n::tx(&(lines.join(" · "))).into());
-    ui.set_settings_scroll_y(-520.0);
+    lines.push(i18n::tx(&(format!("签名校验通过 · 公钥指纹 {}", p.signer_fp))));
+    ui.set_rules_preview_text(lines.join(" · ").into());
 }
 
 /// 把软件诊断结果写入界面（关联当前扫描条目状态）
@@ -537,7 +537,7 @@ fn fill_diag_apps(ui: &MainWindow, apps: &[util::InstalledApp], query: &str) {
                 meta_parts.push(format!("v{}", a.version));
             }
             let meta = if meta_parts.is_empty() { "—".to_string() } else { meta_parts.join(" · ") };
-            AppRow { idx: i as i32, name: a.name.clone().into(), meta: meta.into(), path: a.path.clone().into() }
+            AppRow { idx: i as i32, name: a.name.clone().into(), meta: meta.into(), path: a.path.clone().into(), icon: util::cached_exe_icon(&a.path) }
         })
         .collect();
     let n = rows.len();
@@ -2636,15 +2636,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let settings_store = settings_store.clone();
         ui.on_check_rule_online(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_busy() || ui.get_scanning() {
+            if ui.get_busy() || ui.get_scanning() || ui.get_rules_busy() {
                 ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再检查")).into());
                 return;
             }
             let url = rule_update::DEFAULT_RULE_FEED_URL.to_string();
             let ns = settings_store.lock().unwrap().clone();
             let proxy = settings::effective_proxy(&ns);
-            ui.set_busy(true);
-            ui.set_busy_text(i18n::tx(&("正在检查规则库更新…")).into());
+            ui.set_rules_busy(true);
             ui.set_rules_msg(i18n::tx(&("正在连接更新源并校验签名…")).into());
             ui.set_status_text(i18n::tx(&("规则库在线检查：正在获取更新包…")).into());
             let ui_weak = ui_weak.clone();
@@ -2677,8 +2676,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 };
                 let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-                    ui.set_busy(false);
-                    ui.set_busy_text(i18n::tx(&("")).into());
+                    ui.set_rules_busy(false);
                     match res {
                         Ok(u) => {
                             let cur = Rules::load(&root);
@@ -2725,7 +2723,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let pending = pending_rule_update.clone();
         ui.on_apply_rule_update(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_busy() || ui.get_scanning() {
+            if ui.get_busy() || ui.get_scanning() || ui.get_rules_busy() {
                 ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再应用")).into());
                 return;
             }
@@ -2743,7 +2741,6 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
                     ui.set_rules_preview_title(i18n::tx(&("")).into());
                     ui.set_rules_preview_text(i18n::tx(&("")).into());
-                    ui.set_settings_scroll_y(-480.0);
                     let msg = format!("已应用规则库 v{}（旧规则已备份，重启程序后生效）", u.new_rules.rules_version);
                     ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
                     ui.set_status_text(i18n::tx(&(msg)).into());
@@ -2768,7 +2765,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let pending = pending_rule_update.clone();
         ui.on_apply_rule_item(move |item_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_busy() || ui.get_scanning() {
+            if ui.get_busy() || ui.get_scanning() || ui.get_rules_busy() {
                 ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再更新")).into());
                 return;
             }
@@ -2789,7 +2786,6 @@ fn main() -> Result<(), slint::PlatformError> {
                         ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
                         ui.set_rules_preview_title(i18n::tx(&("")).into());
                         ui.set_rules_preview_text(i18n::tx(&("")).into());
-                        ui.set_settings_scroll_y(-480.0);
                         let msg = format!("已应用全部规则更新 v{}（旧规则已备份，重启程序后生效）", merged.rules_version);
                         ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
                         ui.set_status_text(i18n::tx(&(msg)).into());
@@ -2887,7 +2883,6 @@ fn main() -> Result<(), slint::PlatformError> {
                 .and_then(|p| p.parent().map(|x| x.to_path_buf()))
                 .unwrap_or_else(|| root.clone());
             ui.set_app_update_busy(true);
-            ui.set_app_update_available(false);
             ui.set_app_update_version_text(i18n::tx(&(format!("正在下载并校验 v{} 安装包…", info.version))).into());
             let ui_weak = ui_weak.clone();
             let root = root.clone();
@@ -2929,8 +2924,9 @@ fn main() -> Result<(), slint::PlatformError> {
     let tray_for_close = tray.clone();
     let root_for_close = root.clone();
     ui.window().on_close_requested(move || {
-        log_line(&root_for_close, "[tray] 收到关闭窗口请求：隐藏到托盘继续运行");
-        tray_for_close.notify_minimized();
+        log_line(&root_for_close, "[tray] 收到关闭窗口请求：退出程序");
+        tray_for_close.close();
+        let _ = slint::quit_event_loop();
         slint::CloseRequestResponse::HideWindow
     });
     let tray_timer = slint::Timer::default();
