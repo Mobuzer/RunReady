@@ -16,6 +16,7 @@ mod rules;
 mod rule_update;
 mod scan;
 mod settings;
+mod single_instance;
 mod tray;
 mod util;
 
@@ -1377,6 +1378,9 @@ fn start_install_queue(
 }
 
 fn main() -> Result<(), slint::PlatformError> {
+    let Some(_single_instance_guard) = single_instance::acquire() else {
+        return Ok(());
+    };
     let root = resolve_root();
     let exe_dir = std::env::current_exe()
         .ok()
