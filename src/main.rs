@@ -17,7 +17,6 @@ mod rule_update;
 mod scan;
 mod settings;
 mod single_instance;
-mod tray;
 mod util;
 
 use chrono::Local;
@@ -2922,43 +2921,6 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.show()?;
 
-    // 系统托盘图标：关闭窗口只隐藏到托盘；托盘双击恢复窗口，右键菜单可真正退出
-    // 注意：Timer 必须存活到事件循环结束，因此变量放在 main 函数作用域而不是临时块里
-    let (tray, tray_rx) = tray::spawn();
-    let tray_for_close = tray.clone();
-    let root_for_close = root.clone();
-    ui.window().on_close_requested(move || {
-        log_line(&root_for_close, "[tray] 收到关闭窗口请求：退出程序");
-        tray_for_close.close();
-        let _ = slint::quit_event_loop();
-        slint::CloseRequestResponse::HideWindow
-    });
-    let tray_timer = slint::Timer::default();
-    let tray_ui = ui.as_weak();
-    let tray_handle = tray.clone();
-    let tray_root = root.clone();
-    tray_timer.start(slint::TimerMode::Repeated, Duration::from_millis(120), move || {
-        let Some(ui) = tray_ui.upgrade() else { return };
-        while let Ok(ev) = tray_rx.try_recv() {
-            match ev {
-                tray::TrayEvent::Show => {
-                    ui.window().set_minimized(false);
-                    let _ = ui.show();
-                    ui.window().request_redraw();
-                    log_line(&tray_root, "[tray] 从托盘恢复主窗口");
-                }
-                tray::TrayEvent::Quit => {
-                    log_line(&tray_root, "[tray] 托盘菜单选择退出程序");
-                    tray_handle.close();
-                    let _ = slint::quit_event_loop();
-                    break;
-                }
-            }
-        }
-    });
-    let _tray_timer_keepalive = tray_timer;
-    let _tray_keepalive = tray;
-
     // 调试用环境变量（界面验收截图用，不影响正常使用）
     if let Ok(p) = std::env::var("REA_DEMO_RULE_PKG") {
         if let Ok(bytes) = std::fs::read(p.trim().trim_matches('"')) {
@@ -3134,8 +3096,8 @@ fn main() -> Result<(), slint::PlatformError> {
         do_scan_start();
     });
 
-    // 使用 until_quit 版本：关闭主窗口后仅隐藏到托盘，进程与事件循环保持存活，直到托盘菜单「退出程序」
-    slint::run_event_loop_until_quit()?;
+    // 关闭主窗口即退出程序；不再创建托盘图标
+    slint::run_event_loop()?;
     log_line(&root, "程序退出");
     Ok(())
 }
