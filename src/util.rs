@@ -233,22 +233,6 @@ pub fn pick_exe_file(title: &str) -> Option<String> {
     s.lines().find_map(|l| l.trim().strip_prefix("PICKED|").map(|x| x.trim().to_string())).filter(|x| !x.is_empty())
 }
 
-/// 弹出系统「选择文件」对话框选择规则库更新包（*.json / *.pkg / *.rea-rules）；取消返回 None
-pub fn pick_rule_package(title: &str) -> Option<String> {
-    let t = title.replace('\'', "''");
-    let script = format!(
-        "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Add-Type -AssemblyName System.Windows.Forms; $o = New-Object System.Windows.Forms.Form; $o.TopMost = $true; $d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = '{}'; $d.Filter = '规则库更新包 (*.json;*.pkg;*.rea-rules)|*.json;*.pkg;*.rea-rules|所有文件 (*.*)|*.*'; $d.Multiselect = $false; $d.CheckFileExists = $true; if ($d.ShowDialog($o) -eq [System.Windows.Forms.DialogResult]::OK) {{ Write-Output ('PICKED|' + $d.FileName) }}",
-        t
-    );
-    let out = Command::new("powershell.exe")
-        .args(["-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .ok()?;
-    let s = decode_console(&out.stdout);
-    s.lines().find_map(|l| l.trim().strip_prefix("PICKED|").map(|x| x.trim().to_string())).filter(|x| !x.is_empty())
-}
-
 /// 复制文本到剪贴板（通过 clip 命令的标准输入）
 pub fn copy_to_clipboard(text: &str) -> bool {
     use std::io::Write;

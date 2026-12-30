@@ -12,7 +12,11 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::rules::{ComponentRule, Rules, DEFAULT_RULES_JSON};
+use crate::rules::{ComponentRule, Rules};
+
+/// 官方规则库默认更新源（手工检查触发；指向签名规则包）
+pub const DEFAULT_RULE_FEED_URL: &str =
+    "https://github.com/Mobuzer/RunReady/releases/download/rules-v1/runready-rules.pkg";
 
 /// 内置规则更新包验签公钥（RSA-2048 模数，十六进制，指数固定 65537）
 const RULE_PUBLIC_MODULUS_HEX: &str = "D5FCB8976C326FCAC5BCEF786C8116282FBA29F63511E9821561C54F8033361737A346D7E2ED994D520CF20D705957E34E55F8C33542A130081F6FF9A43DD97AC8D3344922CA5B4E8ADFFC6F3BD0091BF0FD9EFF51DD8F5EB187DFC57810315099B50AD13846E885FA94816C3ABA079941510830B8E95A518D203A93B0133BD4A9B8EB6357FAA25C754C5E2F5AC6C559E03572A0E5B735AC572B95FE73710EE687A3147C3D7C655EA9F9AF84C54712C4B2432205CF1403844E129A48CA9F0077E2D52F0C22F5A6C78F55A74625DDA3C49A44A3FCD71B143ECE4798770FE61E1C8CE26327A10DFD39E27E31546E6C05E0AA0CD2C2A68A971A2F15886F8F2756C9";
@@ -62,6 +66,17 @@ struct RulePackage {
     signature_b64: String,
 }
 
+/// 单条可选的规则库变更（界面按条展示，可单独应用）
+#[derive(Clone, Debug)]
+pub struct UpdateItem {
+    pub id: String,
+    pub name: String,
+    /// added / changed / removed
+    pub kind: String,
+    pub detail: String,
+    pub action_label: String,
+}
+
 /// 更新内容摘要（在界面展示，确认后才写入）
 #[derive(Clone, Debug, Default)]
 pub struct UpdatePreview {
@@ -73,6 +88,7 @@ pub struct UpdatePreview {
     pub added: Vec<String>,
     pub removed: Vec<String>,
     pub changed: Vec<String>,
+    pub items: Vec<UpdateItem>,
     pub domain_notes: Vec<String>,
     pub signer_fp: String,
 }
@@ -532,6 +548,52 @@ fn rule_field_diff(old: &ComponentRule, new: &ComponentRule) -> Vec<String> {
     d
 }
 
+/// 对比两份规则库，生成按组件排列的可选更新条目
+pub fn diff_items(current: &Rules, new_rules: &Rules) -> Vec<UpdateItem> {
+    let mut items = Vec::new();
+    let mut ids: Vec<&String> = new_rules.components.keys().collect();
+    ids.sort();
+    for id in &ids {
+        let nr = &new_rules.components[*id];
+        match current.components.get(*id) {
+            None => items.push(UpdateItem {
+                id: (*id).clone(),
+                name: nr.name.clone(),
+                kind: "added".into(),
+                detail: format!("新增条目 · {}", if nr.kind.trim().is_empty() { "只读说明" } else { nr.kind.as_str() }),
+                action_label: "更新".into(),
+            }),
+            Some(or) => {
+                let d = rule_field_diff(or, nr);
+                if !d.is_empty() {
+                    items.push(UpdateItem {
+                        id: (*id).clone(),
+                        name: nr.name.clone(),
+                        kind: "changed".into(),
+                        detail: format!("变更：{}", d.join("、")),
+                        action_label: "更新".into(),
+                    });
+                }
+            }
+        }
+    }
+    let mut old_ids: Vec<&String> = current.components.keys().collect();
+    old_ids.sort();
+    for id in old_ids {
+        if !new_rules.components.contains_key(id) {
+            let on = &current.components[id];
+            items.push(UpdateItem {
+                id: id.clone(),
+                name: on.name.clone(),
+                kind: "removed".into(),
+                detail: "新规则中已移除该条目".into(),
+                action_label: "移除".into(),
+            });
+        }
+    }
+    items
+}
+
 /// 校验更新包并生成变更预览（不改动磁盘）
 pub fn verify_and_prepare(current: &Rules, pkg_bytes: &[u8]) -> Result<VerifiedUpdate, String> {
     if pkg_bytes.is_empty() {
@@ -589,6 +651,7 @@ pub fn verify_and_prepare(current: &Rules, pkg_bytes: &[u8]) -> Result<VerifiedU
             preview.removed.push(format!("{}（{}）", id, on.name));
         }
     }
+    preview.items = diff_items(current, &new_rules);
     let old_dom: std::collections::BTreeSet<String> = current
         .allowed_domains
         .iter()
@@ -677,28 +740,72 @@ pub fn apply_verified(root: &Path, current: &Rules, upd: &VerifiedUpdate) -> Res
     Ok(backup_txt)
 }
 
-/// 恢复内置规则库（先备份当前规则）；返回被恢复的内置版本号
-pub fn restore_builtin(root: &Path, current: &Rules) -> Result<String, String> {
+/// 只应用用户选中的一条变更；若全部条目都已更新，则同时写入新版本号。
+/// 返回（更新后的规则，剩余待更新条数）。
+pub fn apply_item(root: &Path, current: &Rules, upd: &VerifiedUpdate, item_id: &str) -> Result<(Rules, usize), String> {
+    let items = diff_items(current, &upd.new_rules);
+    let item = items.iter().find(|it| it.id == item_id);
+    let version_only = item_id.trim().is_empty()
+        && items.is_empty()
+        && upd.new_rules.rules_version != current.rules_version;
+    if item.is_none() && !version_only {
+        return Err("这条更新已不存在（可能已应用）".to_string());
+    }
+    let mut merged = current.clone();
+    if version_only {
+        // 规则包只调整了版本/元信息，没有组件级差异：整包应用
+        merged = upd.new_rules.clone();
+    } else {
+        let item = item.unwrap();
+        merged.allowed_domains = upd.new_rules.allowed_domains.clone();
+        merged.updated = upd.new_rules.updated.clone();
+        match item.kind.as_str() {
+            "removed" => {
+                merged.components.remove(item_id);
+            }
+            _ => {
+                let nr = upd
+                    .new_rules
+                    .components
+                    .get(item_id)
+                    .ok_or_else(|| "更新包缺少对应组件".to_string())?;
+                merged.components.insert(item_id.to_string(), nr.clone());
+            }
+        }
+    }
+    let remaining = diff_items(&merged, &upd.new_rules);
+    if remaining.is_empty() {
+        merged.rules_version = upd.new_rules.rules_version.clone();
+    }
     let backup = backup_current(root, &current.rules_version);
+    let bytes = serde_json::to_vec_pretty(&merged).map_err(|e| format!("序列化规则失败：{}", e))?;
     let target = root.join("rules").join("components.json");
-    atomic_write(&target, DEFAULT_RULES_JSON.as_bytes())?;
-    let builtin = Rules::embedded();
+    atomic_write(&target, &bytes)?;
+    let backup_txt = backup
+        .as_ref()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_else(|| "（无旧规则文件可备份）".to_string());
     let rec = serde_json::json!({
         "schema": 1,
-        "action": "restore_builtin",
-        "rules_version": builtin.rules_version,
+        "action": if version_only { "apply_version" } else { "apply_item" },
+        "item_id": if version_only { String::new() } else { item.unwrap().id.clone() },
+        "item_name": if version_only { "规则库版本与元信息".to_string() } else { item.unwrap().name.clone() },
+        "item_detail": if version_only { format!("v{} → v{}", current.rules_version, upd.new_rules.rules_version) } else { item.unwrap().detail.clone() },
+        "rules_version": merged.rules_version,
+        "prepared_for_old_version": current.rules_version,
         "applied_at": chrono::Local::now().to_rfc3339(),
-        "backup": backup.map(|p| p.to_string_lossy().to_string()).unwrap_or_default(),
+        "signer_fingerprint": upd.preview.signer_fp,
+        "backup": backup_txt,
+        "remaining": remaining.len(),
     });
     let _ = std::fs::write(
         root.join("data").join("rules-last-update.json"),
         serde_json::to_string_pretty(&rec).unwrap_or_default(),
     );
-    Ok(builtin.rules_version)
+    Ok((merged, remaining.len()))
 }
 
-/// 从规则更新源在线拉取签名更新包原始字节（仅 HTTPS，最多 2 MB；不自动应用）。
-/// 地址合法性由 settings::validate_rule_feed_url 先行校验。
+/// 从内置规则更新源在线拉取签名更新包原始字节（仅 HTTPS，最多 2 MB；不自动应用）。
 pub fn fetch_feed(url: &str, proxy: Option<&str>) -> Result<Vec<u8>, String> {
     let url = url.trim();
     if !(url.to_lowercase().starts_with("https://")
@@ -811,6 +918,57 @@ mod tests {
         let got = fetch_feed(&format!("http://127.0.0.1:{}/rules.pkg", port), None).unwrap();
         assert_eq!(got, b"hello");
         handle.join().unwrap();
+    }
+
+    #[test]
+    fn apply_item_version_only_and_single_component() {
+        let base = std::env::temp_dir().join(format!("runready-rules-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("rules")).unwrap();
+        let cur = Rules::embedded();
+        std::fs::write(base.join("rules").join("components.json"), serde_json::to_vec_pretty(&cur).unwrap()).unwrap();
+
+        // 仅版本变化：可用空 id 单条应用
+        let mut newer = cur.clone();
+        newer.rules_version = "9.9.9".into();
+        let upd = VerifiedUpdate {
+            payload: Vec::new(),
+            new_rules: newer.clone(),
+            preview: UpdatePreview {
+                old_version: cur.rules_version.clone(),
+                new_version: newer.rules_version.clone(),
+                signer_fp: "TEST".into(),
+                ..Default::default()
+            },
+        };
+        assert!(diff_items(&cur, &newer).is_empty());
+        let (merged, remaining) = apply_item(&base, &cur, &upd, "").expect("version-only apply");
+        assert_eq!(merged.rules_version, "9.9.9");
+        assert_eq!(remaining, 0);
+        let on_disk = Rules::load(&base);
+        assert_eq!(on_disk.rules_version, "9.9.9");
+
+        // 组件字段变更：只应用指定组件，其余保持旧值
+        let mut newer2 = cur.clone();
+        newer2.rules_version = "9.9.10".into();
+        let first_id = cur.components.keys().next().unwrap().clone();
+        newer2.components.get_mut(&first_id).unwrap().desc.push_str("（测试）");
+        let items = diff_items(&cur, &newer2);
+        assert_eq!(items.len(), 1);
+        let upd2 = VerifiedUpdate {
+            payload: Vec::new(),
+            new_rules: newer2.clone(),
+            preview: UpdatePreview {
+                old_version: cur.rules_version.clone(),
+                new_version: newer2.rules_version.clone(),
+                signer_fp: "TEST".into(),
+                ..Default::default()
+            },
+        };
+        let (merged2, remaining2) = apply_item(&base, &cur, &upd2, &first_id).expect("single component apply");
+        assert_eq!(merged2.components[&first_id].desc, newer2.components[&first_id].desc);
+        assert_eq!(remaining2, 0);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

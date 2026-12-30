@@ -3,7 +3,7 @@
 !include "LogicLib.nsh"
 
 !ifndef VERSION
-  !define VERSION "1.2.0"
+  !define VERSION "1.2.1"
 !endif
 !ifndef STAGE
   !define STAGE "..\..\..\target\dist-staging"
@@ -100,7 +100,10 @@ Section "$(SEC_INSTALL)" SecMain
   File "${STAGE}\RELEASE_NOTES.md"
   File "${STAGE}\LICENSE"
   SetOutPath "$INSTDIR\rules"
-  File "${STAGE}\rules\components.json"
+  ; 升级/覆盖安装时保留用户已有规则库（含已逐条更新的规则）；首次安装才写入内置规则
+  IfFileExists "$INSTDIR\rules\components.json" keep_rules 0
+    File "${STAGE}\rules\components.json"
+  keep_rules:
   SetOutPath "$INSTDIR\docs"
   File "${STAGE}\docs\用户使用说明.md"
   File "${STAGE}\docs\规则库schema说明.md"
@@ -109,6 +112,8 @@ Section "$(SEC_INSTALL)" SecMain
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   ; 记录界面语言：language.txt 供便携路径直接读取，Language 供注册表回退，InstallLanguage 供安装器记忆
+  ; 静默升级时保持用户原有语言选择，不覆盖 language.txt 和注册表
+  IfSilent lang_done
   ${If} $LANGUAGE == 1033
     StrCpy $R1 "en"
   ${Else}
@@ -120,6 +125,7 @@ Section "$(SEC_INSTALL)" SecMain
   FileClose $0
   WriteRegStr HKCU "Software\RuntimeEnvAssistant" "Language" "$R1"
   WriteRegStr HKCU "Software\RuntimeEnvAssistant" "InstallLanguage" "$LANGUAGE"
+  lang_done:
 
   ; 清理旧快捷方式（升级时语言或名称可能不同，避免留下重复/旧名快捷方式）
   Delete "$SMPROGRAMS\运行环境集成助手\运行环境集成助手.lnk"

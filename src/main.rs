@@ -3,6 +3,7 @@
 
 slint::include_modules!();
 
+mod app_update;
 mod custom;
 mod diag;
 mod drop_target;
@@ -321,7 +322,6 @@ fn sync_settings_inputs(ui: &MainWindow, s: &Settings, root: &Path) {
     ui.set_settings_dir_input(s.download_dir.clone().into());
     ui.set_settings_limit_input((if s.cache_limit_mb == 0 { "0".to_string() } else { s.cache_limit_mb.to_string() }).into());
     ui.set_settings_proxy_input(s.proxy.clone().into());
-    ui.set_rules_feed_input(s.rule_feed_url.clone().into());
     ui.set_pref_summary(i18n::tx(&(s.summary(root))).into());
 }
 
@@ -346,39 +346,47 @@ fn rule_info_text(r: &Rules) -> String {
     )
 }
 
-/// 把待确认的规则更新写入预览区（不落盘）
-fn apply_rule_preview_ui(ui: &MainWindow, u: &rule_update::VerifiedUpdate) {
+/// 把待处理的规则更新写入设置页：逐条列出可更新项（不落盘）
+fn apply_rule_preview_ui(ui: &MainWindow, current: &Rules, u: &rule_update::VerifiedUpdate) {
     let p = &u.preview;
+    let items = rule_update::diff_items(current, &u.new_rules);
+    let mut rows: Vec<RuleUpdateRow> = items
+        .iter()
+        .map(|it| RuleUpdateRow {
+            id: it.id.clone().into(),
+            title: format!("{}（{}）", it.name, it.id).into(),
+            detail: it.detail.clone().into(),
+            action: i18n::tx(&it.action_label).into(),
+        })
+        .collect();
+    if rows.is_empty() && p.old_version != p.new_version {
+        rows.push(RuleUpdateRow {
+            id: "".into(),
+            title: format!("规则库版本 v{} → v{}", p.old_version, p.new_version).into(),
+            detail: "版本与元信息更新".into(),
+            action: i18n::tx(&("更新")).into(),
+        });
+    }
+    let row_count = rows.len();
+    ui.set_rules_update_rows(ModelRc::new(VecModel::from(rows)));
+    ui.set_rules_has_updates(true);
     ui.set_rules_preview_title(i18n::tx(&(format!(
-            "待确认：规则库 v{} → v{}（{}，组件 {} → {} 项；变更 {} / 新增 {} / 移除 {}）",
+            "发现更新：规则库 v{} → v{}（{}，{} 条可更新）",
             p.old_version,
             p.new_version,
             p.updated,
-            p.components_before,
-            p.components_after,
-            p.changed.len(),
-            p.added.len(),
-            p.removed.len()
+            row_count
         ))).into());
     let mut lines: Vec<String> = Vec::new();
-    if p.changed.is_empty() && p.added.is_empty() && p.removed.is_empty() && p.domain_notes.is_empty() {
-        lines.push("组件条目无字段变化（仅版本号 / 更新时间变化）".to_string());
-    }
-    if !p.changed.is_empty() {
-        lines.push(format!("变更（{}）：{}", p.changed.len(), p.changed.join("；")));
-    }
-    if !p.added.is_empty() {
-        lines.push(format!("新增（{}）：{}", p.added.len(), p.added.join("；")));
-    }
-    if !p.removed.is_empty() {
-        lines.push(format!("移除（{}）：{}", p.removed.len(), p.removed.join("；")));
-    }
+    lines.push(format!(
+        "组件 {} → {} 项；变更 {} / 新增 {} / 移除 {}",
+        p.components_before, p.components_after, p.changed.len(), p.added.len(), p.removed.len()
+    ));
     if !p.domain_notes.is_empty() {
-        lines.push(format!("白名单域名：{}", p.domain_notes.join("；")));
+        lines.push(format!("官方域名白名单：{}", p.domain_notes.join("；")));
     }
     lines.push(format!("签名校验通过 · 公钥指纹 {}", p.signer_fp));
-    ui.set_rules_preview_text(i18n::tx(&(lines.join("\n"))).into());
-    ui.set_rules_has_preview(true);
+    ui.set_rules_preview_text(i18n::tx(&(lines.join(" · "))).into());
     ui.set_settings_scroll_y(-520.0);
 }
 
@@ -1383,9 +1391,14 @@ fn main() -> Result<(), slint::PlatformError> {
     log_line(&root, i18n::tr("程序启动", "Application started"));
     let settings_store: Arc<Mutex<Settings>> = Arc::new(Mutex::new(settings::load(&root)));
     let pending_rule_update: Arc<Mutex<Option<rule_update::VerifiedUpdate>>> = Arc::new(Mutex::new(None));
+    let latest_app_update: Arc<Mutex<Option<app_update::ReleaseInfo>>> = Arc::new(Mutex::new(None));
 
     let ui = MainWindow::new()?;
     ui.global::<I18n>().set_en(i18n::is_en());
+    ui.set_app_version(format!("v{}", app_update::current_version()).into());
+    ui.set_app_update_available(false);
+    ui.set_app_update_busy(false);
+    ui.set_rules_has_updates(false);
     let state: Arc<Mutex<ScanState>> = Arc::new(Mutex::new(ScanState::default()));
     let diag_apps: Arc<Mutex<Vec<util::InstalledApp>>> = Arc::new(Mutex::new(Vec::new()));
     ui.set_diag_app_msg(i18n::tx(&("正在读取本机已安装软件…")).into());
@@ -2564,15 +2577,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
             };
-            let feed = match settings::validate_rule_feed_url(&ui.get_rules_feed_input()) {
-                Ok(v) => v,
-                Err(e) => {
-                    ui.set_settings_msg(i18n::tx(&(e.clone())).into());
-                    ui.set_status_text(i18n::tx(&(format!("设置未保存：{}", e))).into());
-                    return;
-                }
-            };
-            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy, rule_feed_url: feed };
+            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy };
             if let Err(e) = settings::save(&root, &ns) {
                 ui.set_settings_msg(i18n::tx(&(e.clone())).into());
                 ui.set_status_text(i18n::tx(&(format!("设置未保存：{}", e))).into());
@@ -2617,79 +2622,13 @@ fn main() -> Result<(), slint::PlatformError> {
             *settings_store.lock().unwrap() = ns.clone();
             sync_settings_inputs(&ui, &ns, &root);
             refresh_cache_ui(&ui, &root, &settings_store);
-            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统，规则更新源=未配置）");
+            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统）");
             ui.set_settings_msg(i18n::tx(&("已恢复默认设置")).into());
-            ui.set_status_text(i18n::tx(&("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统 · 规则更新源未配置")).into());
+            ui.set_status_text(i18n::tx(&("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统")).into());
         });
     }
 
-    // 回调：选择规则库更新包（后台验签 + 校验 → 展示变更预览，不落盘）
-    {
-        let ui_weak = ui.as_weak();
-        let root = root.clone();
-        let pending = pending_rule_update.clone();
-        ui.on_pick_rule_update(move || {
-            let Some(ui) = ui_weak.upgrade() else { return };
-            if ui.get_busy() || ui.get_scanning() {
-                ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再导入")).into());
-                return;
-            }
-            ui.set_busy(true);
-            ui.set_busy_text(i18n::tx(&("请选择规则库更新包…")).into());
-            ui.set_rules_msg(i18n::tx(&("请选择规则库更新包…")).into());
-            ui.set_status_text(i18n::tx(&("规则库更新：请选择更新包文件…")).into());
-            let ui_weak = ui_weak.clone();
-            let root = root.clone();
-            let pending = pending.clone();
-            std::thread::spawn(move || {
-                let res = match util::pick_rule_package("选择规则库更新包（*.json / *.pkg / *.rea-rules）") {
-                    Some(p) => {
-                        let cur = Rules::load(&root);
-                        match std::fs::read(&p) {
-                            Ok(bytes) => match rule_update::verify_and_prepare(&cur, &bytes) {
-                                Ok(u) => {
-                                    log_line(
-                                        &root,
-                                        &format!(
-                                            "[rules] 更新包校验通过：{} → {}（变更 {} 新增 {} 移除 {}，文件 {}）",
-                                            u.preview.old_version, u.preview.new_version, u.preview.changed.len(), u.preview.added.len(), u.preview.removed.len(), p
-                                        ),
-                                    );
-                                    Ok(u)
-                                }
-                                Err(e) => {
-                                    log_line(&root, &format!("[rules] 更新包被拒绝（{}）：{}", p, e));
-                                    Err(e)
-                                }
-                            },
-                            Err(e) => Err(format!("读取更新包失败：{}", e)),
-                        }
-                    }
-                    None => Err("已取消选择".to_string()),
-                };
-                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
-                    ui.set_busy(false);
-                    ui.set_busy_text(i18n::tx(&("")).into());
-                    match res {
-                        Ok(u) => {
-                            *pending.lock().unwrap() = Some(u.clone());
-                            apply_rule_preview_ui(&ui, &u);
-                            ui.set_rules_msg(i18n::tx(&("验签通过，请核对下方变更后确认应用")).into());
-                            ui.set_status_text(i18n::tx(&(format!("规则库更新包已通过校验：v{} → v{}，等待确认", u.preview.old_version, u.preview.new_version))).into());
-                        }
-                        Err(e) => {
-                            ui.set_rules_has_preview(false);
-                            *pending.lock().unwrap() = None;
-                            ui.set_rules_msg(i18n::tx(&(e.clone())).into());
-                            ui.set_status_text(i18n::tx(&(format!("规则库更新未应用：{}", e))).into());
-                        }
-                    }
-                });
-            });
-        });
-    }
-
-    // 回调：从已配置的更新源在线检查规则库更新（仅 HTTPS；拉取 → 验签 → 预览，不自动应用）
+    // 回调：检查规则库更新（从内置官方更新源拉取 → 验签 → 逐条列出，不自动应用）
     {
         let ui_weak = ui.as_weak();
         let root = root.clone();
@@ -2701,27 +2640,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再检查")).into());
                 return;
             }
-            let url = match settings::validate_rule_feed_url(&ui.get_rules_feed_input()) {
-                Ok(v) => v,
-                Err(e) => {
-                    ui.set_rules_msg(i18n::tx(&(e.clone())).into());
-                    ui.set_status_text(i18n::tx(&(format!("规则库检查未执行：{}", e))).into());
-                    return;
-                }
-            };
-            if url.is_empty() {
-                let msg = "请先填写规则更新源（HTTPS 直链），或使用「导入规则更新包」";
-                ui.set_rules_msg(i18n::tx(&(msg)).into());
-                ui.set_status_text(i18n::tx(&(msg)).into());
-                return;
-            }
-            let mut ns = settings_store.lock().unwrap().clone();
-            ns.rule_feed_url = url.clone();
-            if let Err(e) = settings::save(&root, &ns) {
-                ui.set_rules_msg(i18n::tx(&(format!("保存更新源失败：{}", e))).into());
-                return;
-            }
-            *settings_store.lock().unwrap() = ns.clone();
+            let url = rule_update::DEFAULT_RULE_FEED_URL.to_string();
+            let ns = settings_store.lock().unwrap().clone();
             let proxy = settings::effective_proxy(&ns);
             ui.set_busy(true);
             ui.set_busy_text(i18n::tx(&("正在检查规则库更新…")).into());
@@ -2761,23 +2681,33 @@ fn main() -> Result<(), slint::PlatformError> {
                     ui.set_busy_text(i18n::tx(&("")).into());
                     match res {
                         Ok(u) => {
-                            if u.preview.new_version == u.preview.old_version {
+                            let cur = Rules::load(&root);
+                            let items = rule_update::diff_items(&cur, &u.new_rules);
+                            let no_change = items.is_empty() && u.preview.new_version == u.preview.old_version && u.preview.domain_notes.is_empty();
+                            if no_change {
                                 *pending.lock().unwrap() = None;
-                                ui.set_rules_has_preview(false);
+                                ui.set_rules_has_updates(false);
+                                ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
                                 ui.set_rules_preview_title(i18n::tx(&("")).into());
                                 ui.set_rules_preview_text(i18n::tx(&("")).into());
-                                let msg = format!("当前已是最新规则库 v{}（更新源版本相同）", u.preview.old_version);
+                                let msg = format!("当前已是最新规则库 v{}", u.preview.old_version);
                                 ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
                                 ui.set_status_text(i18n::tx(&(format!("规则库检查完成：{}", msg))).into());
                             } else {
                                 *pending.lock().unwrap() = Some(u.clone());
-                                apply_rule_preview_ui(&ui, &u);
-                                ui.set_rules_msg(i18n::tx(&("在线更新已通过验签，请核对下方变更后确认应用")).into());
-                                ui.set_status_text(i18n::tx(&(format!("发现规则库新版本：v{} → v{}，等待确认", u.preview.old_version, u.preview.new_version))).into());
+                                apply_rule_preview_ui(&ui, &cur, &u);
+                                let count = if items.is_empty() && u.preview.new_version != u.preview.old_version {
+                                    1
+                                } else {
+                                    items.len()
+                                };
+                                ui.set_rules_msg(i18n::tx(&(format!("发现 {} 条可更新项，可逐条更新或一键更新", count))).into());
+                                ui.set_status_text(i18n::tx(&(format!("发现规则库新版本：v{} → v{}（{} 条可更新）", u.preview.old_version, u.preview.new_version, count))).into());
                             }
                         }
                         Err(e) => {
-                            ui.set_rules_has_preview(false);
+                            ui.set_rules_has_updates(false);
+                            ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
                             *pending.lock().unwrap() = None;
                             ui.set_rules_msg(i18n::tx(&(e.clone())).into());
                             ui.set_status_text(i18n::tx(&(format!("规则库检查未完成：{}", e))).into());
@@ -2809,7 +2739,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 Ok(backup) => {
                     let info = rule_info_text(&u.new_rules);
                     ui.set_rules_info(i18n::tx(&(info)).into());
-                    ui.set_rules_has_preview(false);
+                    ui.set_rules_has_updates(false);
+                    ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
                     ui.set_rules_preview_title(i18n::tx(&("")).into());
                     ui.set_rules_preview_text(i18n::tx(&("")).into());
                     ui.set_settings_scroll_y(-480.0);
@@ -2830,54 +2761,163 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // 回调：放弃规则库更新预览
-    {
-        let ui_weak = ui.as_weak();
-        let pending = pending_rule_update.clone();
-        ui.on_cancel_rule_update(move || {
-            if let Some(ui) = ui_weak.upgrade() {
-                *pending.lock().unwrap() = None;
-                ui.set_rules_has_preview(false);
-                ui.set_rules_preview_title(i18n::tx(&("")).into());
-                ui.set_rules_preview_text(i18n::tx(&("")).into());
-                ui.set_settings_scroll_y(-480.0);
-                ui.set_rules_msg(i18n::tx(&("已放弃本次规则更新")).into());
-                ui.set_status_text(i18n::tx(&("已放弃本次规则更新，未改动任何文件")).into());
-            }
-        });
-    }
-
-    // 回调：恢复内置规则库
+    // 回调：逐条应用选中的规则更新
     {
         let ui_weak = ui.as_weak();
         let root = root.clone();
         let pending = pending_rule_update.clone();
-        ui.on_restore_builtin_rules(move || {
+        ui.on_apply_rule_item(move |item_id| {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() || ui.get_scanning() {
-                ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再恢复")).into());
+                ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再更新")).into());
                 return;
             }
+            let u = match pending.lock().unwrap().clone() {
+                Some(v) => v,
+                None => {
+                    ui.set_rules_msg(i18n::tx(&("没有待更新的规则项")).into());
+                    return;
+                }
+            };
             let cur = Rules::load(&root);
-            match rule_update::restore_builtin(&root, &cur) {
-                Ok(ver) => {
-                    *pending.lock().unwrap() = None;
-                    ui.set_rules_has_preview(false);
-                    ui.set_rules_preview_title(i18n::tx(&("")).into());
-                    ui.set_rules_preview_text(i18n::tx(&("")).into());
-                    ui.set_rules_info(i18n::tx(&(rule_info_text(&Rules::embedded()))).into());
-                    ui.set_settings_scroll_y(-480.0);
-                    let msg = format!("已恢复内置规则库 v{}（旧规则已备份，重启程序后生效）", ver);
-                    ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
-                    ui.set_status_text(i18n::tx(&(msg)).into());
-                    log_line(&root, &format!("[rules] 恢复内置规则库 v{}（原 v{} 已备份）", ver, cur.rules_version));
+            match rule_update::apply_item(&root, &cur, &u, item_id.as_str()) {
+                Ok((merged, remaining)) => {
+                    ui.set_rules_info(i18n::tx(&(rule_info_text(&merged))).into());
+                    if remaining == 0 {
+                        *pending.lock().unwrap() = None;
+                        ui.set_rules_has_updates(false);
+                        ui.set_rules_update_rows(ModelRc::new(VecModel::from(Vec::<RuleUpdateRow>::new())));
+                        ui.set_rules_preview_title(i18n::tx(&("")).into());
+                        ui.set_rules_preview_text(i18n::tx(&("")).into());
+                        ui.set_settings_scroll_y(-480.0);
+                        let msg = format!("已应用全部规则更新 v{}（旧规则已备份，重启程序后生效）", merged.rules_version);
+                        ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
+                        ui.set_status_text(i18n::tx(&(msg)).into());
+                        log_line(&root, &format!("[rules] 已逐条应用完成，规则库 v{}", merged.rules_version));
+                    } else {
+                        apply_rule_preview_ui(&ui, &merged, &u);
+                        let msg = format!("已更新该条规则，剩余 {} 项待更新（重启程序后生效）", remaining);
+                        ui.set_rules_msg(i18n::tx(&(msg.clone())).into());
+                        ui.set_status_text(i18n::tx(&(msg)).into());
+                        log_line(&root, &format!("[rules] 已单独应用规则项 {}，剩余 {} 项", item_id, remaining));
+                    }
                 }
                 Err(e) => {
-                    log_line(&root, &format!("[rules] 恢复内置规则库失败：{}", e));
-                    ui.set_rules_msg(i18n::tx(&(format!("恢复失败：{}", e))).into());
-                    ui.set_status_text(i18n::tx(&(format!("恢复内置规则库失败：{}", e))).into());
+                    log_line(&root, &format!("[rules] 单条规则更新失败（{}）：{}", item_id, e));
+                    ui.set_rules_msg(i18n::tx(&(format!("更新失败：{}", e))).into());
+                    ui.set_status_text(i18n::tx(&(format!("规则库单条更新失败：{}", e))).into());
                 }
             }
+        });
+    }
+
+    // 回调：手动检查程序更新（GitHub Release，不后台检查）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        let latest_store = latest_app_update.clone();
+        ui.on_check_app_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() || ui.get_app_update_busy() {
+                return;
+            }
+            let proxy = settings::effective_proxy(&settings_store.lock().unwrap().clone());
+            ui.set_app_update_busy(true);
+            ui.set_app_update_available(false);
+            ui.set_app_update_version_text(i18n::tx(&("正在检查程序更新…")).into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let latest_store = latest_store.clone();
+            std::thread::spawn(move || {
+                let res = app_update::check_latest(proxy.as_deref());
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_app_update_busy(false);
+                    match res {
+                        Ok(info) => {
+                            let cur = app_update::current_version();
+                            let newer = app_update::is_newer(&info.version, cur);
+                            if newer {
+                                *latest_store.lock().unwrap() = Some(info.clone());
+                                ui.set_app_update_available(true);
+                                ui.set_app_update_version_text(i18n::tx(&(format!("最新版本 v{}（当前 v{}）", info.version, cur))).into());
+                                ui.set_status_text(i18n::tx(&(format!("发现程序新版本：v{}（当前 v{}）", info.version, cur))).into());
+                                log_line(&root, &format!("[app-update] 发现新版本 v{}（当前 v{}）", info.version, cur));
+                            } else {
+                                *latest_store.lock().unwrap() = Some(info.clone());
+                                ui.set_app_update_available(false);
+                                ui.set_app_update_version_text(i18n::tx(&(format!("当前已是最新版本 v{}", cur))).into());
+                                ui.set_status_text(i18n::tx(&(format!("程序更新检查：当前已是最新版本 v{}", cur))).into());
+                                log_line(&root, &format!("[app-update] 当前已是最新版本 v{}（远端 v{}）", cur, info.version));
+                            }
+                        }
+                        Err(e) => {
+                            ui.set_app_update_available(false);
+                            ui.set_app_update_version_text(i18n::tx(&(format!("检查失败：{}", e))).into());
+                            ui.set_status_text(i18n::tx(&(format!("程序更新检查失败：{}", e))).into());
+                            log_line(&root, &format!("[app-update] 检查失败：{}", e));
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    // 回调：下载、校验并自动覆盖更新程序
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        let latest_store = latest_app_update.clone();
+        ui.on_apply_app_update(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() || ui.get_app_update_busy() {
+                return;
+            }
+            let info = match latest_store.lock().unwrap().clone() {
+                Some(v) if app_update::is_newer(&v.version, app_update::current_version()) => v,
+                _ => {
+                    ui.set_app_update_version_text(i18n::tx(&("请先点击「检查更新」")).into());
+                    return;
+                }
+            };
+            let proxy = settings::effective_proxy(&settings_store.lock().unwrap().clone());
+            let exe_dir = std::env::current_exe()
+                .ok()
+                .and_then(|p| p.parent().map(|x| x.to_path_buf()))
+                .unwrap_or_else(|| root.clone());
+            ui.set_app_update_busy(true);
+            ui.set_app_update_available(false);
+            ui.set_app_update_version_text(i18n::tx(&(format!("正在下载并校验 v{} 安装包…", info.version))).into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            let info_for_log = info.clone();
+            std::thread::spawn(move || {
+                let res = app_update::download_and_verify(&info, proxy.as_deref())
+                    .and_then(|installer| app_update::launch_update(&exe_dir, &installer).map(|script| (script, installer)));
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    match res {
+                        Ok((_script, _installer)) => {
+                            ui.set_app_update_busy(false);
+                            ui.set_app_update_available(false);
+                            ui.set_app_update_version_text(i18n::tx(&(format!("校验通过，正在退出并安装 v{}…", info_for_log.version))).into());
+                            ui.set_status_text(i18n::tx(&(format!("正在安装程序更新 v{}，完成后自动重新启动…", info_for_log.version))).into());
+                            log_line(&root, &format!("[app-update] 安装包校验通过，启动覆盖安装 v{}", info_for_log.version));
+                            std::thread::spawn(|| {
+                                std::thread::sleep(Duration::from_millis(700));
+                                std::process::exit(0);
+                            });
+                        }
+                        Err(e) => {
+                            ui.set_app_update_busy(false);
+                            ui.set_app_update_available(true);
+                            ui.set_app_update_version_text(i18n::tx(&(format!("更新失败：{}", e))).into());
+                            ui.set_status_text(i18n::tx(&(format!("程序更新失败：{}", e))).into());
+                            log_line(&root, &format!("[app-update] 更新失败：{}", e));
+                        }
+                    }
+                });
+            });
         });
     }
 
@@ -2926,8 +2966,8 @@ fn main() -> Result<(), slint::PlatformError> {
             match rule_update::verify_and_prepare(&cur, &bytes) {
                 Ok(u) => {
                     *pending_rule_update.lock().unwrap() = Some(u.clone());
-                    apply_rule_preview_ui(&ui, &u);
-                    ui.set_rules_msg(i18n::tx(&("验签通过，请核对下方变更后确认应用")).into());
+                    apply_rule_preview_ui(&ui, &cur, &u);
+                    ui.set_rules_msg(i18n::tx(&("发现可更新规则项，可逐条更新或一键更新")).into());
                 }
                 Err(e) => {
                     ui.set_rules_msg(i18n::tx(&(e.clone())).into());

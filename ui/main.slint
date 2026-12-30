@@ -69,6 +69,13 @@ export struct QueueRow {
     detail: string,
 }
 
+export struct RuleUpdateRow {
+    id: string,
+    title: string,
+    detail: string,
+    action: string,
+}
+
 export struct DiagRow {
     dll: string,
     status: string,
@@ -251,22 +258,6 @@ component MInput inherits Rectangle {
     }
 }
 
-component SwitchOff inherits Rectangle {
-    width: 34px;
-    height: 18px;
-    border-radius: 9px;
-    background: #e2e2e2;
-    Rectangle {
-        x: 2px;
-        y: 2px;
-        width: 14px;
-        height: 14px;
-        border-radius: 7px;
-        background: #ffffff;
-        border-width: 1px;
-        border-color: #c8c8c8;
-    }
-}
 
 component CatCardView inherits Rectangle {
     in property <CatCard> card;
@@ -274,7 +265,7 @@ component CatCardView inherits Rectangle {
     callback clicked();
     width: root.card-w;
     horizontal-stretch: 0;
-    height: 152px;
+    height: 172px;
     border-radius: 12px;
     background: ta.has-hover ? #fbfbfb : #ffffff;
     border-width: 1px;
@@ -402,20 +393,23 @@ component ItemCardView inherits Rectangle {
         }
         VerticalLayout {
             horizontal-stretch: 1;
+            alignment: center;
             spacing: 6px;
             HorizontalLayout {
                 spacing: 8px;
+                height: 24px;
                 Text {
                     text: root.item.name;
                     font-size: 15px;
                     font-weight: 600;
                     color: #111111;
+                    height: 24px;
                     vertical-alignment: center;
                     overflow: elide;
                 }
-                ArchTag { label: root.item.arch; tag-w: 72px; }
-                LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: 48px; }
-                LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: (I18n.en ? 80px : 48px); }
+                VerticalLayout { alignment: center; ArchTag { label: root.item.arch; tag-w: 72px; } }
+                VerticalLayout { alignment: center; LevelTag { label: root.item.level; tone: root.item.level-tone; tag-w: 48px; } }
+                VerticalLayout { alignment: center; LevelTag { label: root.item.tier; tone: root.item.tier-tone; tag-w: (I18n.en ? 80px : 48px); } }
             }
             Text {
                 text: root.item.basis;
@@ -488,6 +482,7 @@ export component MainWindow inherits Window {
     default-font-family: "Microsoft YaHei UI";
 
     // 全局状态
+    in-out property <string> app-version: "v1.2.1";
     in-out property <int> page: 0;              // 0 首页 1 分类 2 历史 3 离线缓存 4 设置
     in-out property <[CatCard]> cats;
     in-out property <[ItemRow]> rows;
@@ -593,11 +588,17 @@ export component MainWindow inherits Window {
     // 规则库独立更新（v1.1）
     in-out property <string> rules-info;
     in-out property <string> rules-msg;
-    in-out property <string> rules-feed-input;
-    in-out property <bool> rules-has-preview: false;
+    in-out property <[RuleUpdateRow]> rules-update-rows;
+    in-out property <bool> rules-has-updates: false;
     in-out property <string> rules-preview-title;
     in-out property <string> rules-preview-text;
     in-out property <length> settings-scroll-y: 0px;
+
+    // 程序自身更新（手动检查）
+    in-out property <string> app-update-check-label: (I18n.en ? "Check for updates" : "检查更新");
+    in-out property <string> app-update-version-text;
+    in-out property <bool> app-update-available: false;
+    in-out property <bool> app-update-busy: false;
 
     callback scan-clicked();
     callback open-cat(int);
@@ -644,11 +645,11 @@ export component MainWindow inherits Window {
     callback pick-installed-app(int);
     callback open-all-missing();
     callback open-common-missing();
-    callback pick-rule-update();
     callback check-rule-online();
     callback apply-rule-update();
-    callback cancel-rule-update();
-    callback restore-builtin-rules();
+    callback apply-rule-item(string);
+    callback check-app-update();
+    callback apply-app-update();
 
     VerticalLayout {
         // 顶部栏
@@ -660,17 +661,21 @@ export component MainWindow inherits Window {
                 padding-right: 28px;
                 spacing: 10px;
                 // 品牌标记：黑色细线条主图标（与程序图标同一图形）
-                Image {
-                    width: 40px;
-                    height: 40px;
-                    source: @image-url("../assets/icon-64.png");
-                    image-fit: contain;
+                VerticalLayout {
+                    alignment: center;
+                    Image {
+                        width: 40px;
+                        height: 40px;
+                        source: @image-url("../assets/icon-64.png");
+                        image-fit: contain;
+                    }
                 }
                 VerticalLayout {
                     alignment: center;
+                    height: 40px;
                     spacing: 1px;
-                    Text { text: "RunReady"; font-size: 16px; font-weight: 700; color: #111111; }
-                    Text { text: (I18n.en ? "Read-only check · Official sources · Verifiable" : "只读检测 · 官方来源 · 可复验"); font-size: 11px; color: #9a9a9a; }
+                    Text { text: "RunReady"; font-size: 16px; font-weight: 700; color: #111111; vertical-alignment: center; }
+                    Text { text: (I18n.en ? "Read-only check · Official sources · Verifiable" : "只读检测 · 官方来源 · 可复验"); font-size: 11px; color: #9a9a9a; vertical-alignment: center; }
                 }
                 Rectangle { horizontal-stretch: 1; }
                 MInput {
@@ -1112,7 +1117,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 2px;
                     Text { text: (I18n.en ? "Settings & info" : "设置与信息"); font-size: 19px; font-weight: 700; color: #111111; }
-                    Text { text: (I18n.en ? "v1.2 portable: all data stays in data\\; no telemetry, accounts, or uploads" : "v1.2 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单"); font-size: 12px; color: #8a8a8a; }
+                    Text { text: (I18n.en ? (root.app-version + " portable: all data stays in data\\; no telemetry, accounts, or uploads") : (root.app-version + " 绿色便携：所有数据都在程序目录 data\\，无遥测、无账号、不上传清单")); font-size: 12px; color: #8a8a8a; }
                 }
                 Rectangle { horizontal-stretch: 1; }
             }
@@ -1137,26 +1142,18 @@ export component MainWindow inherits Window {
                             spacing: 6px;
                             Text { text: (I18n.en ? "System & rule base" : "本机与规则库"); font-size: 14px; font-weight: 700; color: #111111; }
                             KVRow { k: (I18n.en ? "Operating system" : "操作系统"); v: root.sys-info; kw: (I18n.en ? 150px : 96px); }
-                            KVRow { k: (I18n.en ? "App version" : "程序版本"); v: (I18n.en ? "v1.2 (portable)" : "v1.2（绿色便携）"); kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "App version" : "程序版本"); v: (I18n.en ? (root.app-version + " (portable)") : (root.app-version + "（绿色便携）")); kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Rule base" : "规则库"); v: root.rules-version; kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Data folder" : "数据目录"); v: root.data-dir; kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Download cache" : "下载缓存"); v: root.cache-size-text; kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Download preferences" : "下载偏好"); v: root.pref-summary; kw: (I18n.en ? 150px : 96px); }
                             HorizontalLayout {
                                 spacing: 10px;
-                                Text { text: (I18n.en ? "Updates & statistics" : "更新与统计"); font-size: 12px; color: #8a8a8a; width: (I18n.en ? 150px : 96px); vertical-alignment: center; }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: (I18n.en ? "Automatic update check" : "自动检查更新"); font-size: 12px; color: #444444; vertical-alignment: center; }
-                                    VerticalLayout { alignment: center; SwitchOff { } }
-                                    Text { text: (I18n.en ? "Off" : "关闭"); font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
-                                }
-                                HorizontalLayout {
-                                    spacing: 8px;
-                                    Text { text: (I18n.en ? "Anonymous statistics" : "匿名统计"); font-size: 12px; color: #444444; vertical-alignment: center; }
-                                    VerticalLayout { alignment: center; SwitchOff { } }
-                                    Text { text: (I18n.en ? "Off (always off: no automatic network access or data collection; rule updates are manual)" : "关闭（固定关闭：不自动联网、不收集任何数据；规则库可手动检查更新）"); font-size: 12px; color: #8a8a8a; vertical-alignment: center; }
-                                }
+                                height: 34px;
+                                Text { text: (I18n.en ? "App updates" : "程序更新"); font-size: 12px; color: #8a8a8a; width: (I18n.en ? 150px : 96px); vertical-alignment: center; }
+                                MButton { label: root.app-update-check-label; btn-w: (I18n.en ? 136px : 92px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.app-update-busy; clicked => { root.check-app-update(); } }
+                                if root.app-update-version-text != "" : Text { text: root.app-update-version-text; font-size: 12px; color: #444444; vertical-alignment: center; }
+                                if root.app-update-available : MButton { label: (I18n.en ? "Update" : "更新"); primary: true; btn-w: (I18n.en ? 76px : 62px); btn-h: 30px; small: true; disabled: root.busy || root.scanning || root.app-update-busy; clicked => { root.apply-app-update(); } }
                                 Rectangle { horizontal-stretch: 1; }
                             }
                         }
@@ -1206,18 +1203,15 @@ export component MainWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                                 Text { text: root.rules-info; font-size: 12px; color: #666666; vertical-alignment: center; overflow: elide; }
                             }
-                            Text { text: (I18n.en ? "Update packages must pass built-in public-key signature validation and be rechecked against the official-domain allowlist and the read-only rules for drivers/office software. Changes are listed for confirmation before writing; old rules are backed up to data\\rules-backups\\." : "更新包必须通过内置公钥签名校验，并再次核对官方域名白名单与驱动/办公只读红线；应用前列出将变更的条目，由你确认后才写入，自动备份旧规则到 data\\rules-backups\\。"); font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
-                            Text { text: (I18n.en ? "Online update source (optional): HTTPS direct link to a signed update package. The app never checks automatically; it connects only when you click \"Check rule updates\". Local debugging allows http://127.0.0.1." : "在线更新源（选填）：填写返回签名更新包的 HTTPS 直链；程序不自动联网检查，只有点击「检查规则更新」时才会访问。本机调试允许 http://127.0.0.1。"); font-size: 12px; color: #444444; wrap: word-wrap; }
-                            MInput { text <=> root.rules-feed-input; hint: (I18n.en ? "e.g. https://your-domain/rules.pkg; leave blank to use local packages only" : "例如 https://你的域名/rules.pkg；留空则只使用本地更新包导入"); }
+                            Text { text: (I18n.en ? "Rule-base update: signed official packages from the built-in source. Check updates lists each change; apply individual items or use One-click update. Old rules are backed up to data\\rules-backups\\." : "规则库更新：点击「检查规则更新」从官方内置更新源获取签名规则包；发现更新后在下方逐条列出，可按需单条更新，也可点「一键更新」。旧规则自动备份到 data\\rules-backups\\。"); font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
-                                MButton { label: (I18n.en ? "Check rule updates" : "检查规则更新"); primary: true; btn-w: (I18n.en ? 160px : 116px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
-                                MButton { label: (I18n.en ? "Import rule update" : "导入规则更新包"); btn-w: (I18n.en ? 160px : 132px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.pick-rule-update(); } }
-                                MButton { label: (I18n.en ? "Restore built-in rules" : "恢复内置规则"); btn-w: (I18n.en ? 184px : 118px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.restore-builtin-rules(); } }
+                                MButton { label: (I18n.en ? "Check rule updates" : "检查规则更新"); primary: !root.rules-has-updates; btn-w: (I18n.en ? 160px : 116px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
+                                if root.rules-has-updates : MButton { label: (I18n.en ? "One-click update" : "一键更新"); primary: true; btn-w: (I18n.en ? 148px : 86px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
                                 Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                             }
-                            if root.rules-has-preview : Rectangle {
+                            if root.rules-has-updates : Rectangle {
                                 border-radius: 10px;
                                 border-width: 1px;
                                 border-color: #d0d0d0;
@@ -1229,12 +1223,26 @@ export component MainWindow inherits Window {
                                     padding-bottom: 12px;
                                     spacing: 7px;
                                     Text { text: root.rules-preview-title; font-size: 13px; font-weight: 700; color: #111111; }
-                                    Text { text: root.rules-preview-text; font-size: 12px; color: #444444; wrap: word-wrap; }
-                                    HorizontalLayout {
-                                        spacing: 10px;
-                                        height: 32px;
-                                        MButton { label: (I18n.en ? "Apply update" : "确认应用更新"); primary: true; btn-w: 120px; btn-h: 30px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
-                                        MButton { label: (I18n.en ? "Discard" : "放弃"); btn-w: 68px; btn-h: 30px; small: true; clicked => { root.cancel-rule-update(); } }
+                                    Text { text: root.rules-preview-text; font-size: 12px; color: #666666; wrap: word-wrap; }
+                                    for r in root.rules-update-rows : Rectangle {
+                                        border-radius: 8px;
+                                        border-width: 1px;
+                                        border-color: #e6e6e6;
+                                        background: #ffffff;
+                                        height: 52px;
+                                        HorizontalLayout {
+                                            padding-left: 12px;
+                                            padding-right: 10px;
+                                            spacing: 10px;
+                                            VerticalLayout {
+                                                horizontal-stretch: 1;
+                                                alignment: center;
+                                                spacing: 2px;
+                                                Text { text: r.title; font-size: 13px; font-weight: 600; color: #111111; overflow: elide; }
+                                                Text { text: r.detail; font-size: 11px; color: #777777; overflow: elide; }
+                                            }
+                                            MButton { label: r.action; btn-w: (I18n.en ? 68px : 56px); btn-h: 28px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-item(r.id); } }
+                                        }
                                     }
                                 }
                             }
@@ -1253,7 +1261,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             Text { text: (I18n.en ? "Default safety policy (fixed; cannot be changed automatically)" : "默认安全策略（推荐值，固定不可自动更改）"); font-size: 14px; font-weight: 700; color: #111111; }
                             Text { text: (I18n.en ? "· Automatic installs cover Tier A only; Tier B gives official links; Tier C is read-only. Category 6 drivers are permanently read-only and never auto-installed." : "· 自动安装只做 A 级，B 级只给官方入口，C 级只读；大类 6 驱动永久只读，绝不自动装驱动。"); font-size: 12px; color: #555555; wrap: word-wrap; }
-                            Text { text: (I18n.en ? "· No telemetry and no automatic rule updates. Every install requires confirmation; a restore point is attempted and its result reported honestly." : "· 默认不联网遥测、不自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"); font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "· Updates are only checked when you click Check, and rules are never updated automatically. Every install requires confirmation; a restore point is attempted and its result reported honestly." : "· 更新只在你点击检查时触发，程序不会后台自动检查或自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"); font-size: 12px; color: #555555; wrap: word-wrap; }
                             Text { text: (I18n.en ? "· Download only from allowlisted official domains; verify Authenticode signatures and known SHA-256 hashes; re-scan after install instead of trusting exit codes." : "· 只从官方白名单域名下载；校验 Authenticode 签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。"); font-size: 12px; color: #555555; wrap: word-wrap; }
                         }
                     }
