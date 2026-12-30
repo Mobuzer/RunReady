@@ -1,18 +1,71 @@
 use crate::model::{Item, Level, Status};
+use crate::rules::Rules;
 use crate::util::*;
 use std::path::PathBuf;
 
-pub fn scan_all() -> Vec<Item> {
+pub fn scan_all(rules: &Rules) -> Vec<Item> {
     let u = UninstallIndex::load();
     let mut out = Vec::new();
     out.extend(cat1(&u));
-    out.extend(cat2(&u));
+    out.extend(cat2(&u, rules));
     out.extend(cat3(&u));
     out.extend(cat4(&u));
     out.extend(cat5(&u));
     out.extend(cat6());
-    out.extend(cat7());
+    out.extend(cat7(rules));
     out
+}
+
+/// 比较版本号是否低于官方最新版本基准
+fn version_older(installed: &str, latest: &str, python: bool) -> bool {
+    let normalize = |v: &str| -> Vec<u32> {
+        let mut k = ver_key(v);
+        if python {
+            if k.len() >= 3 && k[2] >= 1000 {
+                k[2] /= 1000; // Python 文件版本形如 3.13.16150.1013，第三段高位才是补丁号
+            }
+            if k.len() < 3 {
+                return Vec::new(); // 仅知主/次版本时不比较，避免误报
+            }
+            k.truncate(3);
+        }
+        k
+    };
+    let a = normalize(installed);
+    let b = normalize(latest);
+    if a.is_empty() || b.is_empty() {
+        return false;
+    }
+    for i in 0..a.len().max(b.len()) {
+        let x = a.get(i).copied().unwrap_or(0);
+        let y = b.get(i).copied().unwrap_or(0);
+        if x != y {
+            return x < y;
+        }
+    }
+    false
+}
+
+/// 根据规则库的官方最新版本基准给出“已安装 / 可更新”状态与建议操作
+fn latest_status(rules: &Rules, id: &str, ver: &str, python: bool) -> (Status, &'static str) {
+    let latest = rules.get(id).map(|r| r.latest.trim()).unwrap_or("");
+    if latest.is_empty() || ver.is_empty() {
+        return (Status::Installed, "已安装，无需操作");
+    }
+    if version_older(ver, latest, python) {
+        (Status::Outdated, "版本较旧，可安装最新版覆盖升级")
+    } else {
+        (Status::Installed, "已安装，无需操作")
+    }
+}
+
+fn python_display(ver: &str) -> String {
+    let k = ver_key(ver);
+    if k.len() >= 3 && k[2] >= 1000 {
+        format!("{}.{}.{}", k[0], k[1], k[2] / 1000)
+    } else {
+        ver.to_string()
+    }
 }
 
 fn mk(
@@ -179,7 +232,7 @@ fn cat1(u: &UninstallIndex) -> Vec<Item> {
 
 // ───────────────────────── 2. 语言与框架运行时 ─────────────────────────
 
-fn cat2(u: &UninstallIndex) -> Vec<Item> {
+fn cat2(u: &UninstallIndex, rules: &Rules) -> Vec<Item> {
     let mut out = Vec::new();
 
     // .NET Framework 3.5
@@ -213,7 +266,10 @@ fn cat2(u: &UninstallIndex) -> Vec<Item> {
     let rt = |id: &str, name: &str, sub: &str, major: &str| -> Item {
         let dir = dotnet_root.join(sub);
         match version_dirs(&dir, major) {
-            Some(v) => mk(id, 2, name, "x64", Level::A, Status::Installed, &v, &format!("目录 {}", dir.join(&v).display()), &dir.join(&v).to_string_lossy(), "已安装，无需操作"),
+            Some(v) => {
+                let (status, action) = latest_status(rules, id, &v, false);
+                mk(id, 2, name, "x64", Level::A, status, &v, &format!("目录 {}", dir.join(&v).display()), &dir.join(&v).to_string_lossy(), action)
+            }
             None => mk(id, 2, name, "x64", Level::A, Status::Missing, "", &format!("{} 下未找到 {}x 版本", dir.display(), major), "", "可安装官方运行时（A 级，需管理员）"),
         }
     };
@@ -269,7 +325,9 @@ fn cat2(u: &UninstallIndex) -> Vec<Item> {
         for ver in subkeys(&root, base) {
             if let Some(p) = get_default(&root, &format!("{}\\{}\\InstallPath", base, ver)) {
                 if !p.is_empty() {
-                    pys.push((ver, p));
+                    let fv = file_version(&PathBuf::from(&p).join("python.exe")).unwrap_or_default();
+                    let v = if fv.is_empty() { ver.split(|c: char| !(c.is_ascii_digit() || c == '.')).find(|s| !s.is_empty()).unwrap_or(&ver).to_string() } else { fv };
+                    pys.push((v, p));
                 }
             }
         }
@@ -279,18 +337,24 @@ fn cat2(u: &UninstallIndex) -> Vec<Item> {
             for e in rd.flatten() {
                 let n = e.file_name().to_string_lossy().to_string();
                 if n.starts_with("Python3") && e.path().join("python.exe").is_file() {
-                    let ver = n.trim_start_matches("Python").to_string();
-                    pys.push((ver, e.path().to_string_lossy().to_string()));
+                    let digits = n.trim_start_matches("Python");
+                    let dir_ver = if digits.len() == 3 { format!("{}.{}", &digits[..1], &digits[1..]) } else { digits.to_string() };
+                    let fv = file_version(&e.path().join("python.exe")).unwrap_or_default();
+                    pys.push((if fv.is_empty() { dir_ver } else { fv }, e.path().to_string_lossy().to_string()));
                 }
             }
         }
     }
     pys.sort_by_key(|a| ver_key(&a.0));
     if let Some((ver, path)) = pys.pop() {
-        out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, Status::Installed, &ver, &format!("注册表/目录：{}", path), &path, "已安装，无需操作"));
+        let shown = python_display(&ver);
+        let (status, action) = latest_status(rules, "python3", &ver, true);
+        out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, status, &shown, &format!("注册表/目录：{}", path), &path, action));
     } else if let Some(p) = find_in_path("python.exe") {
         let ver = file_version(&p).unwrap_or_default();
-        out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &format!("PATH：{}", p.display()), &p.to_string_lossy(), "已安装，无需操作"));
+        let shown = if ver.is_empty() { "已安装".to_string() } else { python_display(&ver) };
+        let (status, action) = if ver.is_empty() { (Status::Installed, "已安装，无需操作") } else { latest_status(rules, "python3", &ver, true) };
+        out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, status, &shown, &format!("PATH：{}", p.display()), &p.to_string_lossy(), action));
     } else {
         out.push(mk("python3", 2, "Python 3（系统级 / 用户级）", "x64 / x86", Level::A, Status::Missing, "", "注册表 PythonCore 与常见目录均未找到", "", "可安装 python.org 官方安装包（默认用户级，不改 PATH）"));
     }
@@ -303,7 +367,8 @@ fn cat2(u: &UninstallIndex) -> Vec<Item> {
     match node_exe {
         Some(p) => {
             let ver = file_version(&p).unwrap_or_default();
-            out.push(mk("nodejs", 2, "Node.js LTS", "x64", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), "已安装，无需操作"));
+            let (status, action) = if ver.is_empty() { (Status::Installed, "已安装，无需操作") } else { latest_status(rules, "nodejs", &ver, false) };
+            out.push(mk("nodejs", 2, "Node.js LTS", "x64", Level::A, status, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), action));
         }
         None => out.push(mk("nodejs", 2, "Node.js LTS", "x64", Level::A, Status::Missing, "", "注册表 Node.js 与 PATH 均未找到 node.exe", "", "可通过官方 winget 源按用户范围安装")),
     }
@@ -671,7 +736,7 @@ fn cat6() -> Vec<Item> {
             if names.is_empty() {
                 out.push(mk("unknown_devices", 6, "设备管理器异常设备", "Any", Level::C, Status::Installed, "0 个异常", "Get-PnpDevice -Status Error 无结果", "", "无需操作"));
             } else {
-                out.push(mk("unknown_devices", 6, "设备管理器异常设备", "Any", Level::C, Status::Outdated, &format!("{} 个异常", names.len()), &format!("Get-PnpDevice -Status Error：{}", names.join("、")), "", "打开设备管理器查看黄色感叹号设备，右键安装厂商驱动"));
+                out.push(mk("unknown_devices", 6, "设备管理器异常设备", "Any", Level::C, Status::Unknown, &format!("{} 个异常", names.len()), &format!("Get-PnpDevice -Status Error：{}", names.join("、")), "", "打开设备管理器查看黄色感叹号设备，右键安装厂商驱动"));
             }
         }
         Err(e) => out.push(mk("unknown_devices", 6, "设备管理器异常设备", "Any", Level::C, Status::Unknown, "", &format!("只读查询失败：{}", e), "", "打开设备管理器手动查看")),
@@ -681,7 +746,7 @@ fn cat6() -> Vec<Item> {
 
 // ───────────────────────── 7. 外部工具与服务依赖 ─────────────────────────
 
-fn cat7() -> Vec<Item> {
+fn cat7(rules: &Rules) -> Vec<Item> {
     let mut out = Vec::new();
 
     // Git
@@ -694,7 +759,8 @@ fn cat7() -> Vec<Item> {
     match git {
         Some(p) => {
             let ver = file_version(&p).unwrap_or_default();
-            out.push(mk("git", 7, "Git for Windows", "x64", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.to_string_lossy(), "已安装，无需操作"));
+            let (status, action) = if ver.is_empty() { (Status::Installed, "已安装，无需操作") } else { latest_status(rules, "git", &ver, false) };
+            out.push(mk("git", 7, "Git for Windows", "x64", Level::A, status, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.to_string_lossy(), action));
         }
         None => out.push(mk("git", 7, "Git for Windows", "x64", Level::A, Status::Missing, "", "App Paths、默认目录、PATH 均未找到 git.exe", "", "可通过官方 winget 源安装（A 级）")),
     }
@@ -708,7 +774,8 @@ fn cat7() -> Vec<Item> {
     match seven {
         Some(p) => {
             let ver = file_version(&p).unwrap_or_default();
-            out.push(mk("7zip", 7, "7-Zip", "x64", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), "已安装，无需操作"));
+            let (status, action) = if ver.is_empty() { (Status::Installed, "已安装，无需操作") } else { latest_status(rules, "7zip", &ver, false) };
+            out.push(mk("7zip", 7, "7-Zip", "x64", Level::A, status, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.parent().map(|x| x.to_string_lossy().to_string()).unwrap_or_default(), action));
         }
         None => out.push(mk("7zip", 7, "7-Zip", "x64", Level::A, Status::Missing, "", "App Paths 与 C:\\Program Files\\7-Zip 均未找到", "", "可通过官方 winget 源安装（A 级）")),
     }
@@ -739,7 +806,8 @@ fn cat7() -> Vec<Item> {
     match magick {
         Some(p) => {
             let ver = file_version(&p).unwrap_or_default();
-            out.push(mk("imagemagick", 7, "ImageMagick", "x64", Level::A, Status::Installed, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.to_string_lossy(), "已安装，无需操作"));
+            let (status, action) = if ver.is_empty() { (Status::Installed, "已安装，无需操作") } else { latest_status(rules, "imagemagick", &ver, false) };
+            out.push(mk("imagemagick", 7, "ImageMagick", "x64", Level::A, status, if ver.is_empty() { "已安装" } else { &ver }, &format!("{}", p.display()), &p.to_string_lossy(), action));
         }
         None => out.push(mk("imagemagick", 7, "ImageMagick", "x64", Level::A, Status::Missing, "", "App Paths 与 C:\\Program Files\\ImageMagick* 均未找到", "", "可通过官方 winget 源安装（A 级）")),
     }
@@ -768,4 +836,29 @@ fn cat7() -> Vec<Item> {
         out.push(mk("db_services", 7, "数据库相关后台服务（只读）", "Any", Level::C, Status::Installed, &format!("{} 个服务", hits.len()), &format!("Services：{}", hits.join("、")), "", "只读信息；不启停服务、不改启动类型"));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_older_compares_padded_components() {
+        assert!(version_older("8.0.20", "8.0.34", false));
+        assert!(!version_older("8.0.34", "8.0.34", false));
+        assert!(!version_older("9.0.0", "8.0.34", false));
+        assert!(!version_older("2.56.1.2", "2.56.1.2", false));
+        assert!(!version_older("26.6.0.0", "26.6", false));
+        assert!(version_older("22.23.2.0", "26.15.1", false));
+        assert!(!version_older("7.1.2.39", "7.1.2.39", false));
+        assert!(version_older("7.1.2.38", "7.1.2.39", false));
+    }
+
+    #[test]
+    fn version_older_handles_python_file_version() {
+        assert!(version_older("3.13.16150.1013", "3.15.3", true));
+        assert!(!version_older("3.15.3150.1013", "3.15.3", true));
+        assert!(!version_older("3.15", "3.15.3", true), "仅知主次版本时不误报");
+        assert_eq!(python_display("3.13.16150.1013"), "3.13.16");
+    }
 }

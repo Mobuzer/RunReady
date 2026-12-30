@@ -416,6 +416,12 @@ fn validate_rules(new: &Rules, current: &Rules) -> Result<(), String> {
         if !matches!(kind, "exe" | "msi" | "dism" | "winget" | "guide") {
             return Err(format!("组件 {} 的安装方式非法：{}", id, r.kind));
         }
+        if !r.latest.is_empty() {
+            let v = r.latest.trim();
+            if v.len() > 32 || !v.chars().all(|c| c.is_ascii_digit() || c == '.') {
+                return Err(format!("组件 {} 的最新版本基准非法（仅允许数字和点）", id));
+            }
+        }
         if !matches!(r.tier.trim(), "" | "common" | "optional" | "specific") {
             return Err(format!("组件 {} 的常见程度分层非法：{}（仅允许 common / optional / specific）", id, r.tier));
         }
@@ -477,6 +483,9 @@ fn rule_field_diff(old: &ComponentRule, new: &ComponentRule) -> Vec<String> {
     }
     if old.kind != new.kind {
         d.push("安装方式".into());
+    }
+    if old.latest != new.latest {
+        d.push("最新版本基准".into());
     }
     if old.url != new.url {
         d.push("下载地址".into());

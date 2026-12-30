@@ -49,7 +49,7 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 ├─ Cargo.toml / Cargo.lock / build.rs
 ├─ src\             Rust 源码（main / model / util / rules / scan / install / offline / report / custom / settings / rule_update / tray）
 ├─ ui\main.slint    Slint 界面（单文件，黑白极简）
-├─ rules\components.json   组件与处置规则库（schema 1，rules_version 1.0.2，56 项）
+├─ rules\components.json   组件与处置规则库（schema 1，rules_version 1.0.3，56 项）
 ├─ installer\windows\       NSIS 脚本（nsis\runtime-env-assistant.nsi）与 WiX MSI 源（msi\Product.wxs）
 ├─ assets\          图标资产：icon.ico / icon-white.ico（各 9 尺寸）、icon.svg、icon-<size>.png、icon-white-64.png、icon-sheet.png（方案板）
 ├─ tools\           make-icon.ps1 / make-icon-sheet.ps1（生成图标与方案板）/ embed-icon.ps1（双组图标写进 exe 资源）/ sign-rules.ps1（签规则更新包）
@@ -100,7 +100,7 @@ powershell -ExecutionPolicy Bypass -File data\build-installers.ps1 -Version 1.2.
 
 ## 规则库
 
-- 版本 `rules_version: 1.0.2`（2026-12-30：`xna40` 改为微软官方 MSI 直链并补齐 SHA-256 / 发布者 / 静默参数 / 官方页面），56 个组件，字段：`id / name / cat / level / arch / tier / kind / detect / source / url / winget / silent_args / sha256 / publisher / size_mb / reboot / uninstall / homepage / note` 等，见 `rules\components.json` 与 `docs\规则库schema说明.md`。
+- 版本 `rules_version: 1.0.3`（2026-12-30：新增 `latest` 官方最新版本基准，已覆盖 .NET 6/8/9、Python、Node.js LTS、Git、7-Zip、ImageMagick；Python 安装包更新为 3.15.3；修正设备异常项不再混入“可更新”统计），56 个组件，字段：`id / name / cat / level / arch / tier / kind / detect / source / url / winget / silent_args / sha256 / publisher / latest / size_mb / reboot / uninstall / homepage / note` 等，见 `rules\components.json` 与 `docs\规则库schema说明.md`。
 - 下载域名必须在 `allowed_domains` 白名单内（微软、Python、Node.js、Git、7-Zip、FFmpeg、ImageMagick 等官方站点）。
 - `sha256` 目前仅 XNA 4.0 MSI 填了实测值 `2b03c130…a83b27`；其余多数留空，以发布者核对 + Authenticode 签名校验为准并如实记日志；补全哈希后会自动强校验。
 

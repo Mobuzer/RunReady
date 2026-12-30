@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "rules_version": "1.0.2",
+  "rules_version": "1.0.3",
   "updated": "2026-12-30",
   "allowed_domains": [
     "microsoft.com",
@@ -235,6 +235,7 @@
     "dotnet8_desktop": {
       "tier": "common",
       "name": ".NET 8 Desktop Runtime（x64）",
+      "latest": "8.0.34",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
@@ -251,6 +252,7 @@
     "dotnet8_aspnet": {
       "tier": "optional",
       "name": ".NET 8 ASP.NET Core Runtime（x64）",
+      "latest": "8.0.34",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/aspnetcore-runtime-win-x64.exe",
       "kind": "exe",
@@ -267,6 +269,7 @@
     "dotnet9_desktop": {
       "tier": "optional",
       "name": ".NET 9 Desktop Runtime（x64）",
+      "latest": "9.0.23",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
@@ -283,6 +286,7 @@
     "dotnet6_desktop": {
       "tier": "optional",
       "name": ".NET 6 Desktop Runtime（x64）",
+      "latest": "6.0.36",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/6.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
@@ -311,8 +315,9 @@
     "python3": {
       "tier": "optional",
       "name": "Python 3（系统级 / 用户级）",
+      "latest": "3.15.3",
       "publisher": "Python Software Foundation",
-      "url": "https://www.python.org/ftp/python/3.13.0/python-3.13.0-amd64.exe",
+      "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.exe",
       "kind": "exe",
       "silent_args": ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_test=0", "Include_launcher=1"],
       "size_mb": 26,
@@ -327,6 +332,7 @@
     "nodejs": {
       "tier": "optional",
       "name": "Node.js LTS",
+      "latest": "26.15.1",
       "publisher": "OpenJS Foundation",
       "kind": "winget",
       "winget_id": "OpenJS.NodeJS.LTS",
@@ -653,6 +659,7 @@
     "git": {
       "tier": "optional",
       "name": "Git for Windows",
+      "latest": "2.56.1.2",
       "publisher": "OpenJS Foundation",
       "kind": "winget",
       "winget_id": "Git.Git",
@@ -668,6 +675,7 @@
     "7zip": {
       "tier": "optional",
       "name": "7-Zip",
+      "latest": "26.6",
       "publisher": "Igor Pavlov",
       "kind": "winget",
       "winget_id": "7zip.7zip",
@@ -698,6 +706,7 @@
     "imagemagick": {
       "tier": "optional",
       "name": "ImageMagick",
+      "latest": "7.1.2.39",
       "publisher": "ImageMagick Studio LLC",
       "kind": "winget",
       "winget_id": "ImageMagick.ImageMagick",

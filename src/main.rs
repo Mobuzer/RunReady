@@ -568,7 +568,8 @@ fn push_queue_rows(ui_weak: &slint::Weak<MainWindow>, qrows: &Arc<Mutex<Vec<Queu
 
 /// 全量扫描：内置七大类 + 用户自定义检测项（大类 7，只读）
 fn scan_with_custom(root: &Path) -> Vec<Item> {
-    let mut items = scan::scan_all();
+    let rules = Rules::load(root);
+    let mut items = scan::scan_all(&rules);
     items.extend(custom::items(root));
     items
 }
@@ -3135,7 +3136,7 @@ mod tests {
         assert_eq!(common, 7);
         assert_eq!(optional, 20);
         assert_eq!(specific, 29);
-        assert_eq!(r.rules_version, "1.0.2");
+        assert_eq!(r.rules_version, "1.0.3");
     }
 
     #[test]

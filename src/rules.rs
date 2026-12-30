@@ -19,6 +19,9 @@ pub struct ComponentRule {
     /// 名称（仅说明用）
     #[serde(default)]
     pub name: String,
+    /// 官方当前最新版本基准（用于“可更新”比较，留空则不提示更新）
+    #[serde(default)]
+    pub latest: String,
     /// 期望的签名主体关键字（Authenticode SignerCertificate.Subject 或 CN）
     #[serde(default)]
     pub publisher: String,
