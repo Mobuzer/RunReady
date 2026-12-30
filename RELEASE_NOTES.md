@@ -12,7 +12,7 @@ Download / 下载: [Installer](https://github.com/Mobuzer/RunReady/releases/down
 
 - **内置规则更新源**：设置页无需填写地址，点击「检查规则更新」即可从内置签名规则源检查；手动触发、先预览后备份应用，不自动轮询。
 - **一键程序更新**：顶栏「检查更新」手动检查 GitHub 最新正式版；发现新版后显示版本号和「更新」按钮，已安装版下载并校验 `SHA256SUMS.txt` 后自动覆盖安装并重启。
-- **关闭即退出**：点击关闭按钮直接退出程序，不再最小化驻留托盘。
+- **单实例与无托盘**：重复双击程序只保留一个窗口，并还原、激活已有窗口；彻底移除托盘图标，点击关闭按钮直接退出程序，最小化仍为普通最小化到任务栏。
 - **已安装软件图标**：软件诊断的「从已安装软件选择」列表显示程序真实图标。
 - **界面居中与滚动条修复**：修正顶栏、分类卡片、列表标签与名称的垂直居中；为全部列表滚动区域预留右侧间距，滚动条不再压住右侧状态、版本号或选项。
 - **纯英文界面补齐**：英文模式下组件名、全角括号、分类摘要、规则更新预览与历史记录等全部显示英文，无中文残留。
@@ -39,7 +39,7 @@ Download / 下载: [Installer](https://github.com/Mobuzer/RunReady/releases/down
 
 - **Built-in rule feed**: no URL to fill in on the Settings page; click "Check rule updates" to check the built-in signed feed. Manual only, preview then backup/apply, never auto-polls.
 - **One-click app update**: the header's "Check updates" button checks the latest stable GitHub Release on demand; when a newer version exists, its version number and an "Update" button appear. Installed builds download and verify `SHA256SUMS.txt`, install over the current version and restart automatically.
-- **Close to exit**: the close button exits immediately instead of minimizing to the tray.
+- **Single instance & no tray icon**: launching the app again keeps a single window and restores/focuses the existing one. The tray icon is removed entirely; the close button exits immediately while minimize remains normal minimize-to-taskbar.
 - **Installed software icons**: the "Choose installed software" dialog in Software Diagnostics now shows real program icons.
 - **Centering and scrollbar fixes**: fixed vertical centering in the header, category cards and list labels/names; added right-side padding to every scrolling list so scrollbars no longer overlap statuses, version numbers or options.
 - **Complete English UI**: component names, full-width punctuation, category summaries, rule-update previews and history records now render fully in English with no leftover Chinese.

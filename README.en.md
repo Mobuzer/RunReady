@@ -18,7 +18,7 @@
 - **Offline packages & reports**: export/import hash-manifested offline installer bundles; export scan and diagnostic reports as JSON / HTML / CSV.
 - **Portable & installed modes**: portable keeps data beside the exe; NSIS installs per-user to `%LOCALAPPDATA%\RuntimeEnvAssistant\`; WiX MSI installs per-machine to `Program Files\RunReady\` with runtime data under `%LOCALAPPDATA%\RuntimeEnvAssistant\`.
 - **Languages**: choose Simplified Chinese or English during installation; English mode uses English across UI, prompts and reports; portable builds switch via `language.txt` (`en` or `zh`) beside the exe.
-- **Close to exit**: the close button exits immediately instead of staying in the tray; no anonymous statistics, no telemetry, no uploads.
+- **Single instance & close to exit**: only one window runs at a time; launching again restores and focuses the existing window. The tray icon is removed entirely, and the close button exits immediately; no anonymous statistics, no telemetry, no uploads.
 
 ## Install & data locations
 
