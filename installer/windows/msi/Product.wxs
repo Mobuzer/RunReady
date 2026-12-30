@@ -218,6 +218,8 @@
           <Component Id="MainExe" Guid="C6CC2522-FAE2-4C72-99FA-F03948F308F1" Win64="yes">
             <File Id="MainExeFile" Source="$(var.StageDir)\runtime-env-assistant.exe" KeyPath="yes" />
             <File Id="ReadmeFile" Source="$(var.StageDir)\README.md" />
+            <File Id="ReleaseNotesFile" Source="$(var.StageDir)\RELEASE_NOTES.md" />
+            <File Id="LicenseFile" Source="$(var.StageDir)\LICENSE" />
             <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
             <RegistryValue Root="HKLM" Key="Software\RuntimeEnvAssistant" Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" />
             <RegistryValue Root="HKLM" Key="Software\RuntimeEnvAssistant" Name="Language" Type="string" Value="[APP_LANG]" />

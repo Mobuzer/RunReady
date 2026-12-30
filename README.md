@@ -1,7 +1,10 @@
 # RunReady
 
-Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告诉你「缺什么、装什么、从哪装、装完怎么验」。
-原生 **Rust + Slint**，黑白极简界面；绿色便携运行时数据保存在程序目录 `data\`，安装到 `Program Files` 时自动改为 `%LOCALAPPDATA%\RuntimeEnvAssistant\`，无账号、无遥测、不上传清单。
+**RunReady** 是一个原生 Windows 运行环境检测与补齐工具：只读扫描本机七大类运行环境，告诉你「缺什么、装什么、从哪装、装完怎么验」，并从官方来源安全安装缺失组件。Rust + Slint 原生界面，无浏览器 / Node 后台、无账号、无遥测、不上传清单。
+
+[**⬇ 下载 v1.2.0 — x64 安装程序（推荐）**](../../releases/download/v1.2.0/RunReady-1.2.0-x64-setup.exe) · [全部版本](../../releases) · [MSI 安装包](../../releases/download/v1.2.0/RunReady-1.2.0-x64.msi) · [便携 ZIP](../../releases/download/v1.2.0/RunReady-1.2.0-x64-portable.zip)
+
+> 当前发布版本：**v1.2.0**（2026-12-30）· 适用 Windows 10 / 11 x64。安装包尚未做商业代码签名，SmartScreen 可能提示“未知发布者”；请点“更多信息 → 仍要运行”，并用 Release 页 `SHA256SUMS.txt` 校验。
 
 > 详细需求见 `任务书.md`；设计取舍与技术栈记录见 `docs/开发说明.md`。
 
@@ -37,7 +40,8 @@ Windows 绿色便携桌面工具：只读检测本机七大类运行环境，告
 ## 当前实测情况（2026-12-30 更新）
 
 - **已走通的真实安装**：winget（7-Zip 26.6.0）、exe（.NET 8 Desktop Runtime，下载→签名→SHA-256→提权安装→复验通过）、**msi（XNA Framework 4.0 Refresh，微软官方 `xnafx40_redist.msi`，SHA-256 比对→msiexec 静默安装→复验 4.0.30901.0 通过）**、**dism（NetFx3，RunReady 触发的 DISM 在 Windows Update 收尾后成功将 NetFx3 置为 Enabled，复扫显示已安装 3.5 (Release 0)，DISM 日志 `Reboot required=no`）**；112 磁盘不足失败提示仍保留并已验证。
-- **未完成（最后阶段再做）**：干净 Win10/11 虚拟机 + 真实 U 盘离线端到端回归尚未执行（仅本机离线导出/导入与篡改拒绝验证）；程序发布也未进行（按要求只提交本地 Git）。
+- **已发布**：v1.2.0 已发布到 GitHub Release（含 NSIS 安装程序、MSI、便携 ZIP、更新说明与 `SHA256SUMS.txt`）。
+- **后续待补**：干净 Win10/11 虚拟机 + 真实 U 盘离线端到端回归尚未执行（仅本机离线导出/导入与篡改拒绝验证）；最新构建的云电脑复测也留到后续版本补做。
 - **安装包**：`data\build-installers.ps1` 可一次生成便携 zip、NSIS 安装 exe、WiX MSI 到 `dist\`；安装包尚未做代码签名（无证书），SmartScreen 可能提示未知发布者。
 - **自动检查更新 / 匿名统计**：仍固定关闭展示，不联网检查程序更新、不采集数据；规则库在线检查更新为手动按钮触发。
 - **已安装软件识别**：卸载注册表（DisplayIcon / InstallLocation / 卸载目录 / Program Files 同名目录）之外新增**开始菜单 `.lnk` 快捷方式兜底**，并过滤 Windows 系统目录内置工具快捷方式，本机可分析软件从 41 个增至 49 个真实软件；搜索框已用真实虚拟键码序列实测逐键输入筛选。
