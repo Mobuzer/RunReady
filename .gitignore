@@ -6,6 +6,15 @@
 /data/
 /logs/
 
+# 密钥与本地配置，严禁入库
+*.pem
+*.key
+*.pfx
+*.p12
+.env
+settings.json
+language.txt
+
 # 系统与编辑器杂项
 Thumbs.db
 Desktop.ini

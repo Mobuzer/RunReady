@@ -394,6 +394,11 @@ fn validate_domain(d: &str) -> Result<(), String> {
     }
 }
 
+/// 维护者自检：按规则更新的同一套约束校验当前规则库内容本身。
+pub fn validate_current(rules: &Rules) -> Result<(), String> {
+    validate_rules(rules, rules)
+}
+
 fn validate_rules(new: &Rules, current: &Rules) -> Result<(), String> {
     if new.schema != 1 {
         return Err(format!("不支持的规则 schema：{}（仅支持 1）", new.schema));
@@ -440,6 +445,14 @@ fn validate_rules(new: &Rules, current: &Rules) -> Result<(), String> {
         }
         if !matches!(r.tier.trim(), "" | "common" | "optional" | "specific") {
             return Err(format!("组件 {} 的常见程度分层非法：{}（仅允许 common / optional / specific）", id, r.tier));
+        }
+        if r.after.len() > 8 {
+            return Err(format!("组件 {} 的安装依赖顺序约束过多（最多 8 项）", id));
+        }
+        for dep in &r.after {
+            if dep == id || !new.components.contains_key(dep) {
+                return Err(format!("组件 {} 的安装顺序约束引用了无效依赖：{}", id, dep));
+            }
         }
         if READONLY_REDLINE_IDS.contains(&id.as_str()) && kind != "guide" {
             return Err(format!(
@@ -544,6 +557,9 @@ fn rule_field_diff(old: &ComponentRule, new: &ComponentRule) -> Vec<String> {
     }
     if old.tier != new.tier {
         d.push("常见程度分层".into());
+    }
+    if old.after != new.after {
+        d.push("安装顺序约束".into());
     }
     d
 }

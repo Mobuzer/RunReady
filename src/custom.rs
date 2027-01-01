@@ -211,6 +211,9 @@ pub fn probe(e: &CustomEntry) -> Item {
         path,
         level: Level::C,
         action: action.to_string(),
+        latest: String::new(),
+        latest_source: String::new(),
+        pinned: false,
     }
 }
 

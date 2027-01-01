@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Commits · microsoft/winget-pkgs</title>
+  <entry>
+    <title>Added 1 tag: Microsoft.VCRedist.2015+.x64 version 14.52.37029.0 (#518…</title>
+    <id>tag:github.com,2008:Grit::Commit/abc123</id>
+  </entry>
+  <entry>
+    <title>Added 1 tag: Microsoft.VCRedist.2015+.x86 version 14.52.37029.0 (#517…</title>
+  </entry>
+</feed>

@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Run unit tests
+        run: cargo test --quiet
+      - name: Build release binary
+        run: cargo build --release --quiet
+      - name: Embed application icon
+        run: pwsh -NoProfile -File tools/embed-icon.ps1 -Exe target/release/runtime-env-assistant.exe

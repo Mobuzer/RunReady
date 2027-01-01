@@ -1,0 +1,8 @@
+{
+  "channel-version": "8.0",
+  "latest-release": "8.0.34",
+  "latest-runtime": "8.0.34",
+  "releases": [
+    { "release-version": "8.0.34", "release-date": "2026-12-09" }
+  ]
+}

@@ -21,9 +21,13 @@
       "tier": "common",
       "name": "Visual C++ 2015–2022 运行库（x64）",
       "publisher": "Microsoft Corporation",
-      "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
+      "url": "https://aka.ms/vc14/vc_redist.x64.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 25,
       "needs_admin": true,
       "reboot": false,
@@ -31,15 +35,24 @@
       "desc": "微软 Visual C++ 2015 至 2022 共用的一代 64 位运行库（msvcp140.dll、vcruntime140.dll 等）。绝大多数 64 位 C++ 程序都需要它，同一代版本可覆盖安装到最新。",
       "who": "提示缺少 VCRUNTIME140.dll / MSVCP140.dll，或 64 位程序报 0xc000007b 的用户。",
       "uninstall": "设置 → 应用 → 已安装的应用 → Microsoft Visual C++ 2015-2022 Redistributable (x64)",
-      "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）"
+      "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）",
+      "live_check": {
+        "enabled": true,
+        "provider": "vc_redist",
+        "param": "x64"
+      }
     },
     "vc2015_x86": {
       "tier": "common",
       "name": "Visual C++ 2015–2022 运行库（x86）",
       "publisher": "Microsoft Corporation",
-      "url": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
+      "url": "https://aka.ms/vc14/vc_redist.x86.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 23,
       "needs_admin": true,
       "reboot": false,
@@ -47,7 +60,12 @@
       "desc": "微软 Visual C++ 2015 至 2022 共用的一代 32 位运行库。32 位程序在 64 位系统上运行时用的是这一份，和 x64 版互不替代、可以并存。",
       "who": "32 位软件或游戏提示缺少 VCRUNTIME140.dll 的用户。",
       "uninstall": "设置 → 应用 → 已安装的应用 → Microsoft Visual C++ 2015-2022 Redistributable (x86)",
-      "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）"
+      "source_note": "微软官方 aka.ms 直链（跳转到 download.microsoft.com）",
+      "live_check": {
+        "enabled": true,
+        "provider": "vc_redist",
+        "param": "x86"
+      }
     },
     "vc2013_x64": {
       "tier": "optional",
@@ -203,7 +221,6 @@
       "uninstall": "在 SysWOW64 / System32 中核对文件",
       "source_note": "只读检测，不提供自动安装"
     },
-
     "netfx35": {
       "tier": "optional",
       "name": ".NET Framework 3.5（含 2.0 / 3.0）",
@@ -235,11 +252,16 @@
     "dotnet8_desktop": {
       "tier": "common",
       "name": ".NET 8 Desktop Runtime（x64）",
+      "after": ["vc2015_x64"],
       "latest": "8.0.34",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 55,
       "needs_admin": true,
       "reboot": false,
@@ -247,16 +269,26 @@
       "desc": "运行基于 .NET 8 的 Windows 桌面程序（WinForms / WPF）所需的运行时。",
       "who": "新版桌面软件、游戏启动器提示需要 .NET Desktop Runtime 8.0。",
       "uninstall": "设置 → 应用 → Microsoft Windows Desktop Runtime - 8.0.x",
-      "source_note": "微软官方 aka.ms 直链"
+      "source_note": "微软官方 aka.ms 直链",
+      "live_check": {
+        "enabled": true,
+        "provider": "dotnet",
+        "param": "8.0"
+      }
     },
     "dotnet8_aspnet": {
       "tier": "optional",
       "name": ".NET 8 ASP.NET Core Runtime（x64）",
+      "after": ["vc2015_x64", "dotnet8_desktop"],
       "latest": "8.0.34",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/8.0/aspnetcore-runtime-win-x64.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 45,
       "needs_admin": true,
       "reboot": false,
@@ -264,16 +296,26 @@
       "desc": "运行基于 .NET 8 的 Web 服务或 ASP.NET Core 程序所需的运行时。",
       "who": "本地 Web 服务、开源工具提示需要 ASP.NET Core Runtime 8.0。",
       "uninstall": "设置 → 应用 → Microsoft ASP.NET Core Runtime - 8.0.x",
-      "source_note": "微软官方 aka.ms 直链"
+      "source_note": "微软官方 aka.ms 直链",
+      "live_check": {
+        "enabled": true,
+        "provider": "dotnet",
+        "param": "8.0"
+      }
     },
     "dotnet9_desktop": {
       "tier": "optional",
       "name": ".NET 9 Desktop Runtime（x64）",
+      "after": ["vc2015_x64"],
       "latest": "9.0.23",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/9.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 58,
       "needs_admin": true,
       "reboot": false,
@@ -281,16 +323,26 @@
       "desc": "运行基于 .NET 9 的 Windows 桌面程序所需的运行时。",
       "who": "新版桌面软件提示需要 .NET Desktop Runtime 9.0。",
       "uninstall": "设置 → 应用 → Microsoft Windows Desktop Runtime - 9.0.x",
-      "source_note": "微软官方 aka.ms 直链"
+      "source_note": "微软官方 aka.ms 直链",
+      "live_check": {
+        "enabled": true,
+        "provider": "dotnet",
+        "param": "9.0"
+      }
     },
     "dotnet6_desktop": {
       "tier": "optional",
       "name": ".NET 6 Desktop Runtime（x64）",
+      "after": ["vc2015_x64"],
       "latest": "6.0.36",
       "publisher": "Microsoft Corporation",
       "url": "https://aka.ms/dotnet/6.0/windowsdesktop-runtime-win-x64.exe",
       "kind": "exe",
-      "silent_args": ["/install", "/quiet", "/norestart"],
+      "silent_args": [
+        "/install",
+        "/quiet",
+        "/norestart"
+      ],
       "size_mb": 52,
       "needs_admin": true,
       "reboot": false,
@@ -298,7 +350,12 @@
       "desc": "运行基于 .NET 6 的 Windows 桌面程序所需的运行时（已停止官方支持，仅在老软件需要时装）。",
       "who": "仍在使用 .NET 6 的应用。",
       "uninstall": "设置 → 应用 → Microsoft Windows Desktop Runtime - 6.0.x",
-      "source_note": "微软官方 aka.ms 直链"
+      "source_note": "微软官方 aka.ms 直链",
+      "live_check": {
+        "enabled": true,
+        "provider": "dotnet",
+        "param": "6.0"
+      }
     },
     "java_jre": {
       "tier": "optional",
@@ -310,7 +367,12 @@
       "desc": "Java 由不同发行商提供（Oracle、Eclipse Adoptium、Microsoft 等）。工具只负责检测，不捆绑 Java；请按软件要求的版本到官方页面下载。",
       "who": "需要 Java 的软件、Minecraft Java 版、企业内部系统。",
       "uninstall": "设置 → 应用 → 对应的 Java / Temurin / Microsoft OpenJDK 条目",
-      "source_note": "官方页面引导（Adoptium / Oracle）"
+      "source_note": "官方页面引导（Adoptium / Oracle）",
+      "live_check": {
+        "enabled": true,
+        "provider": "adoptium",
+        "param": "lts"
+      }
     },
     "python3": {
       "tier": "optional",
@@ -319,7 +381,13 @@
       "publisher": "Python Software Foundation",
       "url": "https://www.python.org/ftp/python/3.15.3/python-3.15.3-amd64.exe",
       "kind": "exe",
-      "silent_args": ["/quiet", "InstallAllUsers=0", "PrependPath=0", "Include_test=0", "Include_launcher=1"],
+      "silent_args": [
+        "/quiet",
+        "InstallAllUsers=0",
+        "PrependPath=0",
+        "Include_test=0",
+        "Include_launcher=1"
+      ],
       "size_mb": 26,
       "needs_admin": false,
       "reboot": false,
@@ -327,7 +395,12 @@
       "desc": "Python 3 解释器。默认按用户级安装、不自动改 PATH，避免影响已有环境。",
       "who": "运行依赖 Python 的工具或脚本的用户。",
       "uninstall": "设置 → 应用 → Python 3.x（或再次运行安装器选择卸载）",
-      "source_note": "python.org 官方安装包（用户级）"
+      "source_note": "python.org 官方安装包（用户级）",
+      "live_check": {
+        "enabled": true,
+        "provider": "python",
+        "param": "stable"
+      }
     },
     "nodejs": {
       "tier": "optional",
@@ -336,7 +409,10 @@
       "publisher": "OpenJS Foundation",
       "kind": "winget",
       "winget_id": "OpenJS.NodeJS.LTS",
-      "silent_args": ["--scope", "user"],
+      "silent_args": [
+        "--scope",
+        "user"
+      ],
       "size_mb": 30,
       "needs_admin": false,
       "reboot": false,
@@ -346,14 +422,16 @@
       "uninstall": "设置 → 应用 → Node.js",
       "source_note": "官方 winget 源（OpenJS.NodeJS.LTS）"
     },
-
     "webview2": {
       "tier": "common",
       "name": "Microsoft Edge WebView2 Runtime",
       "publisher": "Microsoft Corporation",
       "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
       "kind": "exe",
-      "silent_args": ["/silent", "/install"],
+      "silent_args": [
+        "/silent",
+        "/install"
+      ],
       "size_mb": 160,
       "needs_admin": true,
       "reboot": false,
@@ -361,7 +439,12 @@
       "desc": "很多新版桌面软件用它显示内嵌网页界面（Electron 之外的另一类）。Win11 一般已内置。",
       "who": "软件启动时报缺少 WebView2 Runtime，或界面一片空白。",
       "uninstall": "设置 → 应用 → Microsoft Edge WebView2 Runtime",
-      "source_note": "微软官方 fwlink 直链（Evergreen Standalone Installer x64）"
+      "source_note": "微软官方 fwlink 直链（Evergreen Standalone Installer x64）",
+      "live_check": {
+        "enabled": true,
+        "provider": "webview2",
+        "param": "stable"
+      }
     },
     "winappsdk": {
       "tier": "optional",
@@ -397,14 +480,15 @@
       "uninstall": "随宿主软件卸载",
       "source_note": "只读说明"
     },
-
     "dx9": {
       "tier": "common",
       "name": "DirectX 9.0c End-User Runtime（d3dx9 系列）",
       "publisher": "Microsoft Corporation",
       "url": "https://download.microsoft.com/download/1/7/1/1718CCC4-6315-4D8E-9543-8E28A4E18C4C/dxwebsetup.exe",
       "kind": "exe",
-      "silent_args": ["/Q"],
+      "silent_args": [
+        "/Q"
+      ],
       "size_mb": 1,
       "needs_admin": true,
       "reboot": false,
@@ -412,7 +496,13 @@
       "desc": "Win10/Win11 自带 DirectX 12，但不包含旧版 d3dx9_*.dll、XInput 等，老游戏常缺这一块。只从微软官方安装。",
       "who": "老游戏报错缺少 d3dx9_43.dll、d3dx9_42.dll 等。",
       "uninstall": "DX 运行库为系统组件，一般随 Windows 维护",
-      "source_note": "微软官方 download.microsoft.com 直链（dxwebsetup 在线安装器）"
+      "source_note": "微软官方 download.microsoft.com 直链（dxwebsetup 在线安装器）",
+      "live_check": {
+        "enabled": true,
+        "provider": "dx9",
+        "param": "static"
+      },
+      "latest": "9.29.1974"
     },
     "dx12": {
       "tier": "common",
@@ -471,7 +561,12 @@
       "desc": "CUDA 工具包只读检测，是否安装、装哪个版本取决于你要跑的 AI 程序要求；工具不代下。",
       "who": "本地跑 AI / 显卡计算的用户。",
       "uninstall": "设置 → 应用 → NVIDIA CUDA Toolkit",
-      "source_note": "只读检测，官方入口：developer.nvidia.com/cuda-toolkit-archive"
+      "source_note": "只读检测，官方入口：developer.nvidia.com/cuda-toolkit-archive",
+      "live_check": {
+        "enabled": true,
+        "provider": "cuda",
+        "param": "latest"
+      }
     },
     "cudnn": {
       "tier": "specific",
@@ -507,7 +602,6 @@
       "uninstall": "设置 → 应用 → Media Feature Pack",
       "source_note": "只读检测，官方页面引导"
     },
-
     "sql_express": {
       "tier": "specific",
       "name": "SQL Server Express / 本地实例",
@@ -584,7 +678,6 @@
       "uninstall": "随宿主软件卸载",
       "source_note": "只读检测"
     },
-
     "usb_serial": {
       "tier": "specific",
       "name": "USB 串口驱动（CH340 / CP210x / FTDI）",
@@ -655,7 +748,6 @@
       "uninstall": "设备管理器查看",
       "source_note": "只读检测（Get-PnpDevice）"
     },
-
     "git": {
       "tier": "optional",
       "name": "Git for Windows",
@@ -670,7 +762,12 @@
       "desc": "Git 版本控制命令行。通过官方 winget 源安装，不静默改 PATH 之外的系统设置。",
       "who": "开发、拉取代码、使用各类开发工具。",
       "uninstall": "设置 → 应用 → Git",
-      "source_note": "官方 winget 源（Git.Git）"
+      "source_note": "官方 winget 源（Git.Git）",
+      "live_check": {
+        "enabled": true,
+        "provider": "git",
+        "param": "latest"
+      }
     },
     "7zip": {
       "tier": "optional",

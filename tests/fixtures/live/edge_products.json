@@ -1,0 +1,17 @@
+[
+  {
+    "Product": "Beta",
+    "Releases": [
+      { "Platform": "Windows", "Architecture": "x64", "ProductVersion": "999.0.1.1" }
+    ]
+  },
+  {
+    "Product": "Stable",
+    "Releases": [
+      { "Platform": "Windows", "Architecture": "arm64", "ProductVersion": "998.0.1.1" },
+      { "Platform": "Windows", "Architecture": "x64", "ProductVersion": "141.0.3537.85" },
+      { "Platform": "Windows", "Architecture": "x86", "ProductVersion": "141.0.3537.99" },
+      { "Platform": "macOS", "Architecture": "x64", "ProductVersion": "997.0.1.1" }
+    ]
+  }
+]

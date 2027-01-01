@@ -31,6 +31,43 @@ pub fn get_default(root: &RegKey, path: &str) -> Option<String> {
     k.get_value::<String, _>("").ok()
 }
 
+/// 只读检查 Windows 是否处于「等待重启」状态（用于安装前提示，不修改任何系统设置）
+pub fn pending_reboot_reasons() -> Vec<&'static str> {
+    let root = hklm();
+    let mut out: Vec<&'static str> = Vec::new();
+    if root.open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootPending").is_ok() {
+        out.push("Windows 组件更新等待重启");
+    }
+    if root.open_subkey("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\WindowsUpdate\\Auto Update\\RebootRequired").is_ok() {
+        out.push("Windows 更新等待重启");
+    }
+    if let Some(v) = get_u32(&root, "SOFTWARE\\Microsoft\\Updates", "UpdateExeVolatile") {
+        if v != 0 {
+            out.push("Windows 更新安装未完成");
+        }
+    }
+    if let Ok(k) = root.open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager") {
+        for name in ["PendingFileRenameOperations", "PendingFileRenameOperations2"] {
+            if let Ok(v) = k.get_raw_value(name) {
+                if v.bytes.iter().any(|b| *b != 0) {
+                    out.push("有文件重命名操作等待重启完成");
+                    break;
+                }
+            }
+        }
+    }
+    out
+}
+
+/// 安装前待重启提示（无待重启项时返回 None）
+pub fn pending_reboot_note() -> Option<&'static str> {
+    if pending_reboot_reasons().is_empty() {
+        None
+    } else {
+        Some("检测到系统有待重启的更新，建议先重启再安装，否则部分组件可能安装失败或需要再次重启。")
+    }
+}
+
 pub fn subkeys(root: &RegKey, path: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(k) = root.open_subkey(path) {
@@ -845,6 +882,12 @@ pub fn list_installed_apps() -> Vec<InstalledApp> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_reboot_probe_is_safe() {
+        let _ = super::pending_reboot_reasons();
+        let _ = super::pending_reboot_note();
+    }
 
     #[test]
     fn lnk_lines_filter_skip_names_and_bad_format() {

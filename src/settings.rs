@@ -20,11 +20,14 @@ pub struct Settings {
     /// 空 = 跟随系统代理；否则为 http://host:port
     #[serde(default)]
     pub proxy: String,
+    /// 已忽略版本更新的组件 ID：这些组件即使检测到新版本也不提示更新、不参与批量勾选
+    #[serde(default)]
+    pub pinned_ids: Vec<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { download_dir: String::new(), cache_limit_mb: default_cache_limit(), proxy: String::new() }
+        Settings { download_dir: String::new(), cache_limit_mb: default_cache_limit(), proxy: String::new(), pinned_ids: Vec::new() }
     }
 }
 
@@ -57,6 +60,22 @@ impl Settings {
     pub fn summary(&self, root: &Path) -> String {
         format!("下载目录 {} · 缓存上限 {} · 代理 {}", self.dir_display(root), self.limit_summary(), self.proxy_summary())
     }
+    pub fn is_pinned(&self, id: &str) -> bool {
+        self.pinned_ids.iter().any(|x| x == id)
+    }
+    pub fn set_pinned(&mut self, id: &str, pinned: bool) {
+        self.pinned_ids.retain(|x| x != id);
+        if pinned && !id.trim().is_empty() {
+            self.pinned_ids.push(id.to_string());
+        }
+        self.pinned_ids.sort();
+        self.pinned_ids.dedup();
+    }
+    pub fn toggle_pinned(&mut self, id: &str) -> bool {
+        let now = !self.is_pinned(id);
+        self.set_pinned(id, now);
+        now
+    }
 }
 
 fn settings_path(root: &Path) -> PathBuf {
@@ -73,6 +92,14 @@ pub fn load(root: &Path) -> Settings {
     if s.cache_limit_mb != 0 && s.cache_limit_mb < 64 {
         s.cache_limit_mb = 64;
     }
+    s.pinned_ids = s
+        .pinned_ids
+        .into_iter()
+        .map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty())
+        .collect();
+    s.pinned_ids.sort();
+    s.pinned_ids.dedup();
     s
 }
 
@@ -214,23 +241,36 @@ pub fn dir_size_bytes(dir: &Path) -> u64 {
         .sum()
 }
 
-/// 超出缓存上限时按「最旧优先」清理下载缓存（只动缓存目录内的安装包，跳过 .part 临时文件）
+/// 超出缓存上限时按「最旧优先」清理下载缓存（跳过近期 .part 临时文件；超过 7 天的过期分片单独清理）
 pub fn enforce_cache_limit(root: &Path, s: &Settings) -> (usize, u64) {
     let dir = downloads_dir(root, s);
     if s.cache_limit_mb == 0 {
         return (0, dir_size_bytes(&dir));
     }
     let limit = s.cache_limit_mb as u64 * 1024 * 1024;
+    let now = SystemTime::now();
+    let stale_part_age = std::time::Duration::from_secs(7 * 24 * 3600);
     let mut total: u64 = 0;
     let mut files: Vec<(SystemTime, PathBuf, u64)> = Vec::new();
+    let mut stale_parts = 0usize;
     for e in walkdir::WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()) {
         if e.file_type().is_file() {
             if let Ok(md) = e.metadata() {
                 let t = md.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+                let is_part = e.path().extension().map(|x| x == "part").unwrap_or(false);
+                if is_part && now.duration_since(t).map(|d| d > stale_part_age).unwrap_or(false) {
+                    if std::fs::remove_file(e.path()).is_ok() {
+                        stale_parts += 1;
+                        continue;
+                    }
+                }
                 total += md.len();
                 files.push((t, e.path().to_path_buf(), md.len()));
             }
         }
+    }
+    if stale_parts > 0 {
+        crate::log_line(root, &format!("[cache] 已清理 {} 个超过 7 天的过期下载分片（.part）", stale_parts));
     }
     if total <= limit {
         return (0, total);
@@ -278,7 +318,7 @@ mod tests {
     fn save_load_roundtrip_and_validation() {
         let root = temp_dir("roundtrip");
         let d = root.join("logs");
-        let s = Settings { download_dir: d.to_string_lossy().to_string(), cache_limit_mb: 512, proxy: "http://127.0.0.1:7890".into() };
+        let s = Settings { download_dir: d.to_string_lossy().to_string(), cache_limit_mb: 512, proxy: "http://127.0.0.1:7890".into(), ..Settings::default() };
         save(&root, &s).unwrap();
         let got = load(&root);
         assert_eq!(got.cache_limit_mb, 512);
@@ -310,7 +350,7 @@ mod tests {
     #[test]
     fn enforce_limit_removes_oldest_files() {
         let root = temp_dir("limit");
-        let s = Settings { download_dir: String::new(), cache_limit_mb: 0, proxy: String::new() };
+        let s = Settings { download_dir: String::new(), cache_limit_mb: 0, proxy: String::new(), ..Settings::default() };
         let base = root.join("data").join("downloads");
         std::fs::create_dir_all(base.join("a")).unwrap();
         std::fs::create_dir_all(base.join("b")).unwrap();
@@ -331,5 +371,43 @@ mod tests {
         let (removed0, _) = enforce_cache_limit(&root, &s0);
         assert_eq!(removed0, 0);
         assert!(new.exists());
+    }
+
+    #[test]
+    fn enforce_limit_cleans_only_stale_parts() {
+        let root = temp_dir("stale-part");
+        let s = Settings { download_dir: String::new(), cache_limit_mb: 10, proxy: String::new(), ..Settings::default() };
+        let base = root.join("data").join("downloads");
+        std::fs::create_dir_all(base.join("a")).unwrap();
+        std::fs::create_dir_all(base.join("b")).unwrap();
+        let stale = base.join("a").join("old.part");
+        let fresh = base.join("b").join("new.part");
+        std::fs::write(&stale, b"stale").unwrap();
+        std::fs::write(&fresh, b"fresh").unwrap();
+        let old_time = SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+        std::fs::OpenOptions::new().write(true).open(&stale).unwrap().set_modified(old_time).unwrap();
+        let (removed, _) = enforce_cache_limit(&root, &s);
+        assert_eq!(removed, 0);
+        assert!(!stale.exists(), "超过 7 天的过期分片应被清理");
+        assert!(fresh.exists(), "近期分片应保留，避免影响正在进行的下载");
+    }
+
+    #[test]
+    fn pinned_ids_toggle_and_normalize() {
+        let mut s = Settings::default();
+        assert!(!s.is_pinned("vc2015_x64"));
+        assert!(s.toggle_pinned("vc2015_x64"));
+        assert!(s.is_pinned("vc2015_x64"));
+        // 重复设置不产生重复项，取消后干净移除
+        s.set_pinned("vc2015_x64", true);
+        assert_eq!(s.pinned_ids, vec!["vc2015_x64".to_string()]);
+        assert!(!s.toggle_pinned("vc2015_x64"));
+        assert!(s.pinned_ids.is_empty());
+        // 旧版 settings.json 没有 pinned_ids 字段时按空列表兼容
+        let root = temp_dir("pin-compat");
+        std::fs::create_dir_all(root.join("data")).unwrap();
+        std::fs::write(root.join("data").join("settings.json"), r#"{"cache_limit_mb":2048,"proxy":""}"#).unwrap();
+        let got = load(&root);
+        assert!(got.pinned_ids.is_empty());
     }
 }

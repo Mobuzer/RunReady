@@ -1,0 +1,64 @@
+name: Bug report
+description: 报告 RunReady 的安装、检测或界面问题 / Report a RunReady issue
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请尽量附上「官方源自检」结果和相关日志行（`logs\app-YYYYMMDD.log` 中 `[self-check]` / `[source-check]` / `[install]` 开头的内容）。
+        不要在 Issue 里粘贴私有签名密钥、个人路径以外的敏感信息。
+  - type: input
+    id: version
+    attributes:
+      label: RunReady version
+      placeholder: "例如 v1.2.2"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: "winver 看到的版本，例如 Windows 11 23H2 x64"
+    validations:
+      required: true
+  - type: dropdown
+    id: account
+    attributes:
+      label: 账号权限 / Account type
+      options:
+        - 管理员 / Administrator
+        - 标准用户 / Standard user
+        - 不确定 / Not sure
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: 环境特征 / Environment
+      placeholder: "是否安装 winget、是否使用代理、系统保护是否开启、网络是否可用等"
+  - type: dropdown
+    id: area
+    attributes:
+      label: 问题类型 / Area
+      options:
+        - 扫描 / Scan
+        - 官方源自检 / Official source self-check
+        - 规则更新 / Rule update
+        - 下载与安装 / Download & install
+        - 界面或语言 / UI or language
+        - 其他 / Other
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤 / Steps to reproduce
+      placeholder: "1. 打开...\n2. 点击...\n3. 看到..."
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志或自检结果 / Logs or self-check summary
+      description: 可只粘贴 `[self-check]` / `[source-check]` / `[install]` 开头行
+      render: text

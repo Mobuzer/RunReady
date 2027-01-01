@@ -15,7 +15,22 @@ pub struct Rules {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct LiveCheck {
+    #[serde(default)]
+    pub enabled: bool,
+    /// 实时探测提供方：vc_redist / dotnet / webview2 / cuda / adoptium / python / git / dx9
+    #[serde(default)]
+    pub provider: String,
+    /// 提供方参数（如 .NET 主版本号、VC 架构）
+    #[serde(default)]
+    pub param: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct ComponentRule {
+    /// 官方最新版本实时探测配置（旧规则包缺省为关闭，自动回退规则库静态版本）
+    #[serde(default)]
+    pub live_check: LiveCheck,
     /// 名称（仅说明用）
     #[serde(default)]
     pub name: String,
@@ -61,6 +76,9 @@ pub struct ComponentRule {
     /// 常见程度分层：common（常用推荐）/ optional（按需）/ specific（仅特定软件/硬件需要）
     #[serde(default)]
     pub tier: String,
+    /// 安装顺序约束：本组件应排在哪些组件之后（仅当它们同在本次安装队列中时生效）
+    #[serde(default)]
+    pub after: Vec<String>,
 }
 
 impl ComponentRule {
@@ -134,5 +152,86 @@ impl Rules {
         } else {
             false
         }
+    }
+
+    /// 按规则里的 `after` 约束对本次安装队列做稳定拓扑排序：
+    /// - 只调整本次同时选中的组件之间的相对顺序，未选中的依赖不影响；
+    /// - 没有约束或无法判定时保持用户勾选顺序；
+    /// - 环依赖时兜底保持原顺序，不阻断安装。
+    pub fn order_install_ids(&self, ids: &[String]) -> Vec<String> {
+        let mut remaining = ids.to_vec();
+        let mut ordered = Vec::with_capacity(remaining.len());
+        while !remaining.is_empty() {
+            let mut ready_idx: Option<usize> = None;
+            for (idx, id) in remaining.iter().enumerate() {
+                let ready = self
+                    .get(id)
+                    .map(|r| r.after.iter().all(|dep| !remaining.iter().any(|x| x == dep)))
+                    .unwrap_or(true);
+                if ready {
+                    ready_idx = Some(idx);
+                    break;
+                }
+            }
+            let idx = ready_idx.unwrap_or(0);
+            ordered.push(remaining.remove(idx));
+        }
+        ordered
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rules_with_after(items: &[(&str, &[&str])]) -> Rules {
+        let mut r = Rules {
+            schema: 1,
+            rules_version: "test".into(),
+            updated: "2026-12-31".into(),
+            allowed_domains: vec![],
+            components: HashMap::new(),
+        };
+        for (id, deps) in items {
+            r.components.insert(
+                id.to_string(),
+                ComponentRule { after: deps.iter().map(|s| s.to_string()).collect(), ..Default::default() },
+            );
+        }
+        r
+    }
+
+    #[test]
+    fn install_order_honors_after_only_among_selected() {
+        let r = rules_with_after(&[("a", &[]), ("b", &["a"]), ("c", &[])]);
+        let ids = vec!["b".to_string(), "c".to_string()];
+        // a 没被选中，b 不应被阻塞，保持原顺序
+        assert_eq!(r.order_install_ids(&ids), ids);
+        let ids = vec!["b".to_string(), "c".to_string(), "a".to_string()];
+        assert_eq!(r.order_install_ids(&ids), vec!["c", "a", "b"]);
+    }
+
+    #[test]
+    fn install_order_handles_chain_and_cycle_without_dropping_items() {
+        let r = rules_with_after(&[("a", &["c"]), ("b", &["a"]), ("c", &[])]);
+        let ids = vec!["b".to_string(), "a".to_string(), "c".to_string()];
+        assert_eq!(r.order_install_ids(&ids), vec!["c", "a", "b"]);
+
+        let cyc = rules_with_after(&[("x", &["y"]), ("y", &["x"])]);
+        let ids = vec!["x".to_string(), "y".to_string()];
+        let out = cyc.order_install_ids(&ids);
+        assert_eq!(out.len(), 2);
+        assert!(out.contains(&"x".to_string()) && out.contains(&"y".to_string()));
+    }
+
+    #[test]
+    fn builtin_rules_dotnet_after_vc_redist() {
+        let r = Rules::embedded();
+        let ids = vec![
+            "dotnet8_aspnet".to_string(),
+            "dotnet8_desktop".to_string(),
+            "vc2015_x64".to_string(),
+        ];
+        assert_eq!(r.order_install_ids(&ids), vec!["vc2015_x64", "dotnet8_desktop", "dotnet8_aspnet"]);
     }
 }

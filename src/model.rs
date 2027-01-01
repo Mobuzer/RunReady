@@ -78,6 +78,15 @@ pub struct Item {
     pub path: String,
     pub level: Level,
     pub action: String,
+    /// 官方最新版本号（实时检测或规则库静态兜底）
+    #[serde(default)]
+    pub latest: String,
+    /// 最新版来源：live = 官方实时，fallback = 规则库兜底，空 = 未配置
+    #[serde(default)]
+    pub latest_source: String,
+    /// 用户是否已忽略该组件的版本更新（持久化在 settings.json 的 pinned_ids）
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 pub struct CatDef {

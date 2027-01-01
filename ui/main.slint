@@ -76,6 +76,12 @@ export struct RuleUpdateRow {
     action: string,
 }
 
+export struct SourceCheckRow {
+    title: string,
+    detail: string,
+    tone: int,
+}
+
 export struct DiagRow {
     dll: string,
     status: string,
@@ -117,7 +123,7 @@ component MButton inherits Rectangle {
     height: root.btn-h;
     border-radius: 8px;
     border-width: root.primary ? 0px : 1px;
-    border-color: #dcdcdc;
+    border-color: root.disabled ? #ececec : (ta.has-hover ? #bcbcbc : #dcdcdc);
     background: root.disabled ? #f1f1f1 : (ta.pressed ? (root.primary ? #3a3a3a : #e8e8e8) : (ta.has-hover ? (root.primary ? #2b2b2b : #f4f4f4) : (root.primary ? #111111 : #ffffff)));
     animate background { duration: 100ms; }
     ta := TouchArea {
@@ -223,8 +229,14 @@ component FilterChip inherits Rectangle {
 component MInput inherits Rectangle {
     in-out property <string> text;
     in property <string> hint;
+    in property <bool> clearable: false;
     callback submitted();
     callback changed(string);
+    callback cleared();
+    public function focus-input() {
+        ti.focus();
+        ti.select-all();
+    }
     height: 36px;
     horizontal-stretch: 1;
     border-radius: 8px;
@@ -236,7 +248,7 @@ component MInput inherits Rectangle {
         text: root.hint;
         x: 13px;
         y: 0px;
-        width: parent.width - 26px;
+        width: parent.width - ((root.clearable && root.text != "") ? 46px : 26px);
         height: parent.height;
         font-size: 13px;
         color: #a8a8a8;
@@ -247,7 +259,7 @@ component MInput inherits Rectangle {
     ti := TextInput {
         x: 12px;
         y: 0px;
-        width: parent.width - 24px;
+        width: parent.width - ((root.clearable && root.text != "") ? 46px : 24px);
         height: parent.height;
         vertical-alignment: center;
         font-size: 13px;
@@ -257,8 +269,70 @@ component MInput inherits Rectangle {
         accepted => { root.submitted(); }
         edited => { root.changed(root.text); }
     }
+    if root.clearable && root.text != "" : Rectangle {
+        x: parent.width - 32px;
+        y: (parent.height - 22px) / 2;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: clr.has-hover ? #eeeeee : transparent;
+        Text {
+            text: "×";
+            font-size: 16px;
+            color: clr.has-hover ? #333333 : #999999;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+        clr := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.text = ""; root.cleared(); }
+        }
+    }
 }
 
+
+component EmptyHint inherits Rectangle {
+    in property <string> title;
+    in property <string> hint: "";
+    width: 520px;
+    height: 132px;
+    border-radius: 14px;
+    background: #fafafa;
+    border-width: 1px;
+    border-color: #eeeeee;
+    VerticalLayout {
+        alignment: center;
+        padding-left: 24px;
+        padding-right: 24px;
+        spacing: 8px;
+        HorizontalLayout {
+            alignment: center;
+            Rectangle {
+                width: 28px;
+                height: 3px;
+                border-radius: 2px;
+                background: #d4d4d4;
+            }
+        }
+        Text {
+            text: root.title;
+            font-size: 14px;
+            font-weight: 600;
+            color: #666666;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        if root.hint != "" : Text {
+            text: root.hint;
+            font-size: 12px;
+            color: #9a9a9a;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+            max-height: 36px;
+            overflow: elide;
+        }
+    }
+}
 
 component CatCardView inherits Rectangle {
     in property <CatCard> card;
@@ -477,13 +551,15 @@ export global I18n {
 export component MainWindow inherits Window {
     title: "RunReady";
     icon: @image-url("../assets/icon-64.png");
-    width: 1160px;
-    height: 780px;
+    preferred-width: 1160px;
+    preferred-height: 780px;
+    min-width: 1040px;
+    min-height: 720px;
     background: #ffffff;
     default-font-family: "Microsoft YaHei UI";
 
     // 全局状态
-    in-out property <string> app-version: "v1.2.1";
+    in-out property <string> app-version: "v1.2.3";
     in-out property <int> page: 0;              // 0 首页 1 分类 2 历史 3 离线缓存 4 设置
     in-out property <[CatCard]> cats;
     in-out property <[ItemRow]> rows;
@@ -539,6 +615,9 @@ export component MainWindow inherits Window {
     in-out property <bool> d-can-install: false;
     in-out property <bool> d-has-url: false;
     in-out property <string> d-install-label: (I18n.en ? "Install" : "安装");
+    in-out property <bool> d-can-pin: false;
+    in-out property <bool> d-pinned: false;
+    in-out property <string> d-pin-label: (I18n.en ? "Ignore update" : "忽略此更新");
 
     // 确认弹窗
     in-out property <bool> confirm-open: false;
@@ -563,6 +642,8 @@ export component MainWindow inherits Window {
     // 安装队列面板（排队中 / 下载中 / 校验中 / 安装中 / 复验中 / 成功 / 失败 / 需重启 / 已跳过）
     in-out property <[QueueRow]> queue-rows;
     in-out property <string> queue-headline;
+    in-out property <int> queue-retry-count: 0;
+    in-out property <string> queue-retry-label;
 
     // 偏好设置（仅保存在 data\settings.json）
     in-out property <string> settings-dir-input;
@@ -596,6 +677,11 @@ export component MainWindow inherits Window {
     in-out property <string> rules-preview-text;
     in-out property <length> settings-scroll-y: 0px;
 
+    // A 级官方下载源巡检
+    in-out property <bool> source-open: false;
+    in-out property <string> source-summary;
+    in-out property <[SourceCheckRow]> source-rows;
+
     // 程序自身更新（手动检查）
     in-out property <string> app-update-check-label: (I18n.en ? "Check for updates" : "检查更新");
     in-out property <string> app-update-version-text;
@@ -609,6 +695,7 @@ export component MainWindow inherits Window {
     callback open-item(int);
     callback close-detail();
     callback detail-install(int);
+    callback pin-toggle(int);
     callback open-url(int);
     callback copy-info(int);
     callback confirm-yes(int);
@@ -626,10 +713,13 @@ export component MainWindow inherits Window {
     callback toggle-select(int);
     callback toggle-select-all();
     callback search-submit();
+    callback search-changed(string);
+    callback search-cleared();
     callback clear-search();
     callback clear-selection();
     callback open-batch-confirm();
     callback cancel-queue();
+    callback retry-failed();
     callback open-custom();
     callback close-custom();
     callback add-custom();
@@ -648,12 +738,49 @@ export component MainWindow inherits Window {
     callback open-all-missing();
     callback open-common-missing();
     callback check-rule-online();
+    callback check-download-sources();
+    callback close-source-check();
     callback apply-rule-update();
     callback apply-rule-item(string);
     callback check-app-update();
     callback apply-app-update();
 
-    VerticalLayout {
+    forward-focus: key-scope;
+    // 弹窗打开时把键盘焦点收回到全局快捷键作用域，保证 Esc 始终能关闭弹窗
+    changed detail-open => { if (root.detail-open) { key-scope.focus(); } }
+    changed custom-open => { if (root.custom-open) { key-scope.focus(); } }
+    changed confirm-open => { if (root.confirm-open) { key-scope.focus(); } }
+    changed report-open => { if (root.report-open) { key-scope.focus(); } }
+    changed diag-app-open => { if (root.diag-app-open) { key-scope.focus(); } }
+    changed source-open => { if (root.source-open) { key-scope.focus(); } }
+
+    // 全局快捷键：Ctrl+F 聚焦并全选搜索框；Esc 按层级关闭弹窗/清空搜索/返回首页；F5 重新扫描
+    key-scope := FocusScope {
+        capture-key-pressed(event) => {
+            if (event.modifiers.control && (event.text == "f" || event.text == "F" || event.text == "\u{0006}")) {
+                search-input.focus-input();
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (root.confirm-open) { root.confirm-no(); return accept; }
+                if (root.detail-open) { root.close-detail(); return accept; }
+                if (root.custom-open) { root.close-custom(); return accept; }
+                if (root.diag-app-open) { root.close-diag-apps(); return accept; }
+                if (root.report-open) { root.close-report(); return accept; }
+                if (root.source-open) { root.close-source-check(); return accept; }
+                if (root.search-query != "") { root.clear-search(); return accept; }
+                if (root.page != 0) { root.go-home(); return accept; }
+            }
+            if (event.text == Key.F5 && !root.scanning && !root.busy
+                && !root.confirm-open && !root.detail-open && !root.custom-open
+                && !root.diag-app-open && !root.report-open && !root.source-open) {
+                root.scan-clicked();
+                return accept;
+            }
+            reject
+        }
+
+        VerticalLayout {
         // 顶部栏
         Rectangle {
             height: 64px;
@@ -681,12 +808,15 @@ export component MainWindow inherits Window {
                     Text { text: (I18n.en ? "Read-only check · Official sources · Verifiable" : "只读检测 · 官方来源 · 可复验"); font-size: 11px; color: #9a9a9a; vertical-alignment: center; }
                 }
                 Rectangle { horizontal-stretch: 1; }
-                MInput {
+                search-input := MInput {
                     text <=> root.search-query;
-                    hint: (I18n.en ? "Search VC++, CUDA; press Enter" : "搜索 VC++、CUDA，回车");
+                    hint: (I18n.en ? "Search VC++, CUDA" : "搜索 VC++、CUDA");
                     width: 250px;
                     horizontal-stretch: 0;
+                    clearable: true;
+                    changed(q) => { root.search-changed(q); }
                     submitted => { root.search-submit(); }
+                    cleared => { root.search-cleared(); }
                 }
                 MButton {
                     label: (I18n.en ? "Search" : "搜索");
@@ -795,6 +925,7 @@ export component MainWindow inherits Window {
                         height: 28px;
                         Text { text: (I18n.en ? "Install queue" : "安装队列"); font-size: 13px; font-weight: 700; color: #111111; vertical-alignment: center; }
                         Text { text: root.queue-headline; font-size: 12px; color: #777777; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                        if !root.busy && root.queue-retry-count > 0 : MButton { label: root.queue-retry-label; btn-w: 136px; btn-h: 26px; small: true; clicked => { root.retry-failed(); } }
                         MButton { label: (I18n.en ? "Clear" : "清空记录"); btn-w: 84px; btn-h: 26px; small: true; disabled: root.busy; clicked => { root.clear-queue(); } }
                     }
                     ScrollView {
@@ -802,7 +933,7 @@ export component MainWindow inherits Window {
                         width: 100%;
                         VerticalLayout {
                             spacing: 5px;
-                            padding-right: 14px;
+                            padding-right: 18px;
                             alignment: start;
                             for q in root.queue-rows : HorizontalLayout {
                                 height: 28px;
@@ -827,19 +958,19 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[0].id); } }
-                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[1].id); } }
-                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[2].id); } }
-                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[3].id); } }
+                        CatCardView { card: root.cats[0]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[0].id); } }
+                        CatCardView { card: root.cats[1]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[1].id); } }
+                        CatCardView { card: root.cats[2]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[2].id); } }
+                        CatCardView { card: root.cats[3]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[3].id); } }
                     }
                     HorizontalLayout {
                         spacing: 12px;
-                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[4].id); } }
-                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[5].id); } }
-                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 36px - 14px) / 4; clicked => { root.open-cat(root.cats[6].id); } }
+                        CatCardView { card: root.cats[4]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[4].id); } }
+                        CatCardView { card: root.cats[5]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[5].id); } }
+                        CatCardView { card: root.cats[6]; card-w: (root.width - 56px - 36px - 18px) / 4; clicked => { root.open-cat(root.cats[6].id); } }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
@@ -921,11 +1052,11 @@ export component MainWindow inherits Window {
             }
             if root.rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Text { text: root.search-active ? (I18n.en ? "No matching components" : "没有匹配的组件") : (I18n.en ? "No matching items" : "没有符合条件的条目"); font-size: 14px; color: #999999; horizontal-alignment: center; }
-                    Text { text: root.search-active ? (I18n.en ? "Try another keyword, or click \"Clear search\" to view all components" : "换个关键词试试，或点「清除搜索」查看全部组件") : (I18n.en ? "Switch the filter above to see other statuses" : "可以切换上方筛选查看其它状态"); font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                EmptyHint {
+                    x: (parent.width - 520px) / 2;
+                    y: (parent.height - 132px) / 2;
+                    title: root.search-active ? (I18n.en ? "No matching components" : "没有匹配的组件") : (I18n.en ? "No matching items" : "没有符合条件的条目");
+                    hint: root.search-active ? (I18n.en ? "Try another keyword, or click \"Clear search\" to view all components" : "换个关键词试试，或点「清除搜索」查看全部组件") : (I18n.en ? "Switch the filter above to see other statuses" : "可以切换上方筛选查看其它状态");
                 }
             }
             if root.rows.length > 0 : ScrollView {
@@ -934,7 +1065,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     for r in root.rows : ItemCardView {
                         item: r;
                         activated(idx) => { root.open-item(idx); }
@@ -985,9 +1116,11 @@ export component MainWindow inherits Window {
             }
             if root.history-rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: center;
-                    Text { text: (I18n.en ? "No operations recorded yet" : "还没有操作记录"); font-size: 14px; color: #999999; horizontal-alignment: center; }
+                EmptyHint {
+                    x: (parent.width - 520px) / 2;
+                    y: (parent.height - 132px) / 2;
+                    title: (I18n.en ? "No operations recorded yet" : "还没有操作记录");
+                    hint: (I18n.en ? "Install and verification results from this PC will appear here" : "在本机完成安装或校验后，结果会记录在这里");
                 }
             }
             if root.history-rows.length > 0 : ScrollView {
@@ -996,7 +1129,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     alignment: start;
                     for h in root.history-rows : Rectangle {
                         height: 74px;
@@ -1071,11 +1204,11 @@ export component MainWindow inherits Window {
             }
             if root.cache-rows.length == 0 : Rectangle {
                 vertical-stretch: 1;
-                VerticalLayout {
-                    alignment: center;
-                    spacing: 6px;
-                    Text { text: (I18n.en ? "The cache folder is empty" : "缓存目录目前是空的"); font-size: 14px; color: #999999; horizontal-alignment: center; }
-                    Text { text: (I18n.en ? "After clicking \"Install\" on a Tier A item and confirming, its official installer is downloaded here" : "点击 A 级条目的「安装」并确认后，官方安装包会下载到这里"); font-size: 12px; color: #bbbbbb; horizontal-alignment: center; }
+                EmptyHint {
+                    x: (parent.width - 520px) / 2;
+                    y: (parent.height - 132px) / 2;
+                    title: (I18n.en ? "The cache folder is empty" : "缓存目录目前是空的");
+                    hint: (I18n.en ? "After clicking \"Install\" on a Tier A item and confirming, its official installer is downloaded here" : "点击 A 级条目的「安装」并确认后，官方安装包会下载到这里");
                 }
             }
             if root.cache-rows.length > 0 : ScrollView {
@@ -1084,7 +1217,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 8px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     alignment: start;
                     for c in root.cache-rows : Rectangle {
                         height: 76px;
@@ -1136,7 +1269,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 12px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     alignment: start;
                     Rectangle {
                         border-radius: 12px;
@@ -1156,6 +1289,7 @@ export component MainWindow inherits Window {
                             KVRow { k: (I18n.en ? "Data folder" : "数据目录"); v: root.data-dir; kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Download cache" : "下载缓存"); v: root.cache-size-text; kw: (I18n.en ? 150px : 96px); }
                             KVRow { k: (I18n.en ? "Download preferences" : "下载偏好"); v: root.pref-summary; kw: (I18n.en ? 150px : 96px); }
+                            KVRow { k: (I18n.en ? "Shortcuts" : "快捷键"); v: (I18n.en ? "Ctrl+F search · Esc close/back · F5 rescan" : "Ctrl+F 搜索 · Esc 关闭/返回 · F5 重新扫描"); kw: (I18n.en ? 150px : 96px); }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
@@ -1212,12 +1346,13 @@ export component MainWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                                 Text { text: root.rules-info; font-size: 12px; color: #666666; vertical-alignment: center; overflow: elide; }
                             }
-                            Text { text: (I18n.en ? "Rule-base update: signed official packages from the built-in source. Check updates lists each change; apply individual items or use One-click update. Old rules are backed up to data\\rules-backups\\." : "规则库更新：点击「检查规则更新」从官方内置更新源获取签名规则包；发现更新后在下方逐条列出，可按需单条更新，也可点「一键更新」。旧规则自动备份到 data\\rules-backups\\。"); font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "Rule-base update: signed official packages from the built-in source. Check updates lists each change; apply individual items or use One-click update. Old rules are backed up to data\\rules-backups\\. Check official sources validates the rule base, live version parsers and Tier A links in one go (read-only; no package download, no system change)." : "规则库更新：点击「检查规则更新」从官方内置更新源获取签名规则包；发现更新后在下方逐条列出，可按需单条更新，也可点「一键更新」。旧规则自动备份到 data\\rules-backups\\。点「官方源自检」可一次校验规则库、实时版本源解析与 A 级官方直链（只读，不下载安装包、不改系统）。"); font-size: 12px; color: #8a8a8a; wrap: word-wrap; }
                             HorizontalLayout {
                                 spacing: 10px;
                                 height: 34px;
                                 cross-axis-alignment: center;
                                 MButton { label: (I18n.en ? "Check rule updates" : "检查规则更新"); primary: !root.rules-has-updates; btn-w: (I18n.en ? 160px : 116px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.check-rule-online(); } }
+                                MButton { label: (I18n.en ? "Check official sources" : "官方源自检"); primary: false; btn-w: (I18n.en ? 190px : 110px); btn-h: 32px; small: true; disabled: root.busy || root.scanning || root.rules-busy; clicked => { root.check-download-sources(); } }
                                 if root.rules-has-updates : MButton { label: (I18n.en ? "One-click update" : "一键更新"); primary: true; btn-w: (I18n.en ? 148px : 86px); btn-h: 32px; small: true; disabled: root.busy || root.scanning; clicked => { root.apply-rule-update(); } }
                                 Text { text: root.rules-msg; font-size: 12px; color: #555555; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
                             }
@@ -1228,7 +1363,7 @@ export component MainWindow inherits Window {
                                 background: #fafafa;
                                 VerticalLayout {
                                     padding-left: 14px;
-                                    padding-right: 14px;
+                                    padding-right: 18px;
                                     padding-top: 12px;
                                     padding-bottom: 12px;
                                     spacing: 7px;
@@ -1272,7 +1407,7 @@ export component MainWindow inherits Window {
                             spacing: 8px;
                             Text { text: (I18n.en ? "Default safety policy (fixed; cannot be changed automatically)" : "默认安全策略（推荐值，固定不可自动更改）"); font-size: 14px; font-weight: 700; color: #111111; }
                             Text { text: (I18n.en ? "· Automatic installs cover Tier A only; Tier B gives official links; Tier C is read-only. Category 6 drivers are permanently read-only and never auto-installed." : "· 自动安装只做 A 级，B 级只给官方入口，C 级只读；大类 6 驱动永久只读，绝不自动装驱动。"); font-size: 12px; color: #555555; wrap: word-wrap; }
-                            Text { text: (I18n.en ? "· Updates are only checked when you click Check, and rules are never updated automatically. Every install requires confirmation; a restore point is attempted and its result reported honestly." : "· 更新只在你点击检查时触发，程序不会后台自动检查或自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示。"); font-size: 12px; color: #555555; wrap: word-wrap; }
+                            Text { text: (I18n.en ? "· Updates are only checked when you click Check, and rules are never updated automatically. Every install requires confirmation; a restore point is attempted once per batch and reported honestly (System Protection off or a point created within 24 hours may fail; not a rollback guarantee)." : "· 更新只在你点击检查时触发，程序不会后台自动检查或自动更新规则库；所有安装都要先确认，安装前尝试创建系统还原点并如实提示（整批一次，系统保护未开启或 24 小时内已创建过可能失败，不代表可回滚）。"); font-size: 12px; color: #555555; wrap: word-wrap; }
                             Text { text: (I18n.en ? "· Download only from allowlisted official domains; verify Authenticode signatures and known SHA-256 hashes; re-scan after install instead of trusting exit codes." : "· 只从官方白名单域名下载；校验 Authenticode 签名与已知 SHA-256；安装后重新检测复验，不凭退出码断言成功。"); font-size: 12px; color: #555555; wrap: word-wrap; }
                         }
                     }
@@ -1341,7 +1476,7 @@ export component MainWindow inherits Window {
                 VerticalLayout {
                     spacing: 10px;
                     padding-bottom: 8px;
-                    padding-right: 14px;
+                    padding-right: 18px;
                     alignment: start;
                     Rectangle {
                         border-radius: 12px;
@@ -1350,7 +1485,7 @@ export component MainWindow inherits Window {
                         background: #ffffff;
                         VerticalLayout {
                             padding-left: 18px;
-                            padding-right: 14px;
+                            padding-right: 18px;
                             padding-top: 14px;
                             padding-bottom: 14px;
                             spacing: 6px;
@@ -1374,7 +1509,7 @@ export component MainWindow inherits Window {
                         background: #fafafa;
                         VerticalLayout {
                             padding-left: 18px;
-                            padding-right: 14px;
+                            padding-right: 18px;
                             padding-top: 12px;
                             padding-bottom: 12px;
                             spacing: 7px;
@@ -1456,8 +1591,8 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 680px;
-                    height: 610px;
+                    width: 696px;
+                    height: 640px;
                     border-radius: 14px;
                     background: #ffffff;
                     border-width: 1px;
@@ -1478,8 +1613,10 @@ export component MainWindow inherits Window {
                             }
                             VerticalLayout {
                                 HorizontalLayout {
+                                    spacing: 8px;
                                     alignment: end;
                                     StatusTag { label: root.d-status; tone: root.d-tone; tag-w: (I18n.en ? 76px : 56px); }
+                                    MButton { label: "×"; btn-w: 30px; btn-h: 30px; small: true; clicked => { root.close-detail(); } }
                                 }
                             }
                         }
@@ -1489,8 +1626,26 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
-                                padding-right: 14px;
+                                padding-right: 18px;
                                 for f in root.detail-rows : KVRow { k: f.label; v: f.value; kw: (I18n.en ? 138px : 96px); row-h: (I18n.en ? 50px : 30px); }
+                            }
+                        }
+                        if root.d-can-pin : HorizontalLayout {
+                            spacing: 10px;
+                            MButton {
+                                label: root.d-pin-label;
+                                btn-w: (I18n.en ? 170px : 132px);
+                                clicked => { root.pin-toggle(root.detail-idx); }
+                            }
+                            Text {
+                                text: root.d-pinned
+                                    ? (I18n.en ? "Current version is pinned: no update prompt and excluded from bulk selection. You can restore update checks anytime." : "当前版本已固定：不再提示可更新，也不参与批量勾选；可随时恢复更新检查")
+                                    : (I18n.en ? "Ignore the available update for this component: no update prompt and excluded from bulk selection. Reversible anytime." : "忽略后不再提示该组件的可更新状态，也不参与批量勾选；之后可随时恢复");
+                                font-size: 11px;
+                                color: #888888;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                                wrap: word-wrap;
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
@@ -1563,7 +1718,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 6px;
-                                padding-right: 14px;
+                                padding-right: 18px;
                                 alignment: start;
                                 for r in root.custom-rows : Rectangle {
                                     height: 44px;
@@ -1633,8 +1788,8 @@ export component MainWindow inherits Window {
             VerticalLayout {
                 alignment: center;
                 Rectangle {
-                    width: 640px;
-                    height: 490px;
+                    width: 700px;
+                    height: 500px;
                     border-radius: 14px;
                     background: #ffffff;
                     border-width: 1px;
@@ -1645,15 +1800,19 @@ export component MainWindow inherits Window {
                         padding-top: 20px;
                         padding-bottom: 18px;
                         spacing: 12px;
-                        Text { text: root.confirm-title; font-size: 18px; font-weight: 700; color: #111111; }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: root.confirm-title; font-size: 18px; font-weight: 700; color: #111111; horizontal-stretch: 1; vertical-alignment: center; }
+                            MButton { label: "×"; btn-w: 30px; btn-h: 30px; small: true; clicked => { root.confirm-no(); } }
+                        }
                         Rectangle { height: 1px; background: #eeeeee; }
                         ScrollView {
                             vertical-stretch: 1;
                             width: 100%;
                             VerticalLayout {
                                 spacing: 2px;
-                                padding-right: 14px;
-                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? (I18n.en ? 200px : 190px) : (I18n.en ? 164px : 96px); row-h: (I18n.en ? 32px : 30px); }
+                                padding-right: 18px;
+                                for f in root.confirm-rows : KVRow { k: f.label; v: f.value; kw: root.confirm-batch ? (I18n.en ? 220px : 236px) : (I18n.en ? 164px : 96px); row-h: (I18n.en ? 32px : 30px); }
                             }
                         }
                         Rectangle { height: 1px; background: #eeeeee; }
@@ -1729,6 +1888,89 @@ export component MainWindow inherits Window {
         }
     }
 
+    // ── A 级官方下载源巡检结果弹窗 ──
+    if root.source-open : Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 100%;
+        background: #66000000;
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 720px;
+                    height: 560px;
+                    border-radius: 14px;
+                    background: #ffffff;
+                    border-width: 1px;
+                    border-color: #dcdcdc;
+                    VerticalLayout {
+                        padding-left: 22px;
+                        padding-right: 22px;
+                        padding-top: 18px;
+                        padding-bottom: 16px;
+                        spacing: 10px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: (I18n.en ? "Official source health check" : "官方源健康自检"); font-size: 18px; font-weight: 700; color: #111111; horizontal-stretch: 1; }
+                            MButton { label: "×"; btn-w: 32px; btn-h: 30px; small: true; clicked => { root.close-source-check(); } }
+                        }
+                        Text { text: root.source-summary; font-size: 12px; color: #555555; wrap: word-wrap; }
+                        Rectangle { height: 1px; background: #eeeeee; }
+                        if root.source-rows.length == 0 : Rectangle {
+                            vertical-stretch: 1;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: (I18n.en ? "No results yet" : "暂无自检结果"); font-size: 13px; color: #888888; horizontal-alignment: center; }
+                            }
+                        }
+                        if root.source-rows.length > 0 : ScrollView {
+                            vertical-stretch: 1;
+                            width: 100%;
+                            VerticalLayout {
+                                spacing: 7px;
+                                padding-right: 14px;
+                                for r in root.source-rows : Rectangle {
+                                    height: 56px;
+                                    border-radius: 9px;
+                                    border-width: 1px;
+                                    border-color: #eaeaea;
+                                    background: #fafafa;
+                                    HorizontalLayout {
+                                        padding-left: 12px;
+                                        padding-right: 12px;
+                                        spacing: 10px;
+                                        cross-axis-alignment: center;
+                                        Rectangle {
+                                            width: 8px;
+                                            height: 8px;
+                                            border-radius: 4px;
+                                            background: r.tone == 3 ? #3a9b6c : (r.tone == 2 ? #c64b4b : #bbbbbb);
+                                        }
+                                        VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: center;
+                                            spacing: 3px;
+                                            Text { text: r.title; font-size: 13px; font-weight: 600; color: #111111; overflow: elide; }
+                                            Text { text: r.detail; font-size: 11px; color: #666666; overflow: elide; }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Text { text: (I18n.en ? "Only checks rules, parser responses and headers; downloads no full package and changes nothing. Results are also logged." : "只校验规则库、解析实时源响应并探测直链响应头，不下载完整安装包、不改动系统；结果同时写入日志。"); font-size: 11px; color: #999999; horizontal-stretch: 1; vertical-alignment: center; overflow: elide; }
+                            MButton { label: (I18n.en ? "Close" : "关闭"); primary: true; btn-w: 88px; clicked => { root.close-source-check(); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // ── 选择已安装软件（软件诊断：从本机已安装程序里挑一个看它需要什么）──
     if root.diag-app-open : Rectangle {
         x: 0;
@@ -1768,7 +2010,7 @@ export component MainWindow inherits Window {
                             width: 100%;
                             VerticalLayout {
                                 spacing: 6px;
-                                padding-right: 14px;
+                                padding-right: 18px;
                                 for a in root.diag-app-rows : Rectangle {
                                     height: 54px;
                                     border-radius: 9px;
@@ -1781,7 +2023,7 @@ export component MainWindow inherits Window {
                                     }
                                     HorizontalLayout {
                                         padding-left: 14px;
-                                        padding-right: 14px;
+                                        padding-right: 18px;
                                         spacing: 10px;
                                         cross-axis-alignment: center;
                                         Image { source: a.icon; width: 30px; height: 30px; }
@@ -1808,5 +2050,6 @@ export component MainWindow inherits Window {
                 }
             }
         }
+    }
     }
 }

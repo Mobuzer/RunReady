@@ -1,9 +1,11 @@
+use crate::live_check::LiveResult;
 use crate::model::{Item, Level, Status};
 use crate::rules::Rules;
 use crate::util::*;
+use std::collections::HashMap;
 use std::path::PathBuf;
 
-pub fn scan_all(rules: &Rules) -> Vec<Item> {
+pub fn scan_all(rules: &Rules, live: &HashMap<String, LiveResult>) -> Vec<Item> {
     let u = UninstallIndex::load();
     let mut out = Vec::new();
     out.extend(cat1(&u));
@@ -13,7 +15,72 @@ pub fn scan_all(rules: &Rules) -> Vec<Item> {
     out.extend(cat5(&u));
     out.extend(cat6());
     out.extend(cat7(rules));
+    apply_live(&mut out, live);
     out
+}
+
+/// 提取字符串中的第一段数字版本号（如 jdk-25.0.5.1 → 25.0.5.1）
+fn first_version_in(s: &str) -> String {
+    let mut out = String::new();
+    let mut started = false;
+    for c in s.chars() {
+        if c.is_ascii_digit() {
+            started = true;
+            out.push(c);
+        } else if started && c == '.' {
+            out.push(c);
+        } else if started {
+            break;
+        }
+    }
+    out.trim_end_matches('.').to_string()
+}
+
+/// 针对不同组件安装版本格式做归一化后比较是否低于最新版
+fn live_version_older(id: &str, installed: &str, latest: &str) -> bool {
+    match id {
+        // DirectX 9 已停止更新，且 DLL 文件版本（5.3.x）与安装包版本（9.29.x）不是同一套编号，不做比较
+        "dx9" => false,
+        "java_jre" => {
+            let a = first_version_in(installed);
+            let b = first_version_in(latest);
+            if a.is_empty() || b.is_empty() {
+                false
+            } else {
+                version_older(&a, &b, false)
+            }
+        }
+        "git" => {
+            let a = installed.replace(".windows.", ".");
+            let b = latest.replace(".windows.", ".");
+            version_older(&a, &b, false)
+        }
+        "python3" => version_older(installed, latest, true),
+        _ => version_older(installed, latest, false),
+    }
+}
+
+/// 把官方实时探测结果覆盖到检测条目：标记最新版与来源，并据此修正“可更新”状态
+fn apply_live(items: &mut [Item], live: &HashMap<String, LiveResult>) {
+    for item in items.iter_mut() {
+        let Some(lr) = live.get(&item.id) else { continue };
+        item.latest = lr.latest.clone();
+        item.latest_source = lr.source.clone();
+        if item.status == Status::Missing || item.version.trim().is_empty() || lr.latest.trim().is_empty() {
+            continue;
+        }
+        if live_version_older(&item.id, &item.version, &lr.latest) {
+            item.status = Status::Outdated;
+            item.action = if item.level == Level::A {
+                "版本较旧，可安装最新版覆盖升级".to_string()
+            } else {
+                "版本较旧，可到官方页面下载最新版".to_string()
+            };
+        } else if item.status == Status::Outdated {
+            item.status = Status::Installed;
+            item.action = "已安装，无需操作".to_string();
+        }
+    }
 }
 
 /// 比较版本号是否低于官方最新版本基准
@@ -91,6 +158,9 @@ fn mk(
         path: path.to_string(),
         level,
         action: action.to_string(),
+        latest: String::new(),
+        latest_source: String::new(),
+        pinned: false,
     }
 }
 
@@ -841,6 +911,35 @@ fn cat7(rules: &Rules) -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_version_handles_component_specific_formats() {
+        assert!(live_version_older("git", "2.56.1.windows.1", "2.56.1.2"));
+        assert!(!live_version_older("git", "2.56.1.windows.2", "2.56.1.2"));
+        assert!(live_version_older("java_jre", "jdk-21.0.5.1", "25.0.5"));
+        assert!(!live_version_older("java_jre", "jdk-25.0.5.1", "25.0.5"));
+        assert!(live_version_older("vc2015_x64", "14.52.37025.0", "14.52.37029.0"));
+        assert!(!live_version_older("dx9", "9.29.952.3111", "9.29.1974"));
+        assert!(live_version_older("python3", "3.13.16", "3.16.0"));
+    }
+
+    #[test]
+    fn apply_live_marks_source_and_flips_status() {
+        let mut items = vec![mk("git", 7, "Git", "x64", Level::A, Status::Outdated, "2.56.1.windows.2", "", "", "旧文案")];
+        let mut live = HashMap::new();
+        live.insert("git".to_string(), LiveResult { latest: "2.56.1.2".into(), source: "live".into(), note: String::new() });
+        apply_live(&mut items, &live);
+        assert_eq!(items[0].latest, "2.56.1.2");
+        assert_eq!(items[0].latest_source, "live");
+        assert_eq!(items[0].status, Status::Installed);
+
+        let mut items = vec![mk("python3", 2, "Python", "x64", Level::A, Status::Installed, "3.13.16", "", "", "已安装")];
+        let mut live = HashMap::new();
+        live.insert("python3".to_string(), LiveResult { latest: "3.16.0".into(), source: "live".into(), note: String::new() });
+        apply_live(&mut items, &live);
+        assert_eq!(items[0].status, Status::Outdated);
+        assert_eq!(items[0].action, "版本较旧，可安装最新版覆盖升级");
+    }
 
     #[test]
     fn version_older_compares_padded_components() {

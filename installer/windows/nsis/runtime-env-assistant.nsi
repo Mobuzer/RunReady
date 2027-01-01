@@ -30,6 +30,10 @@ LangString MSG_CLOSING 2052 "正在关闭 RunReady..."
 LangString MSG_CLOSING 1033 "Closing RunReady..."
 LangString UNINSTALL_DONE 2052 "RunReady 已卸载。$\r$\n用户数据（设置、日志、下载缓存、离线包）保留在：$\r$\n$LOCALAPPDATA\RuntimeEnvAssistant$\r$\n如不再需要可手动删除该文件夹。"
 LangString UNINSTALL_DONE 1033 "RunReady has been uninstalled.$\r$\nUser data (settings, logs, download cache, offline packages) is kept in:$\r$\n$LOCALAPPDATA\RuntimeEnvAssistant$\r$\nDelete that folder manually if you no longer need it."
+LangString UNINSTALL_PURGE 2052 "是否同时删除全部用户数据？$\r$\n$\r$\n包括设置、日志、下载缓存和离线包。$\r$\n选择「否」将保留这些数据，方便以后重新安装时继续使用。"
+LangString UNINSTALL_PURGE 1033 "Also delete all user data?$\r$\n$\r$\nThis removes settings, logs, download cache and offline packages.$\r$\nChoose No to keep them for a future reinstall."
+LangString UNINSTALL_PURGED 2052 "RunReady 已卸载，全部用户数据已清理。"
+LangString UNINSTALL_PURGED 1033 "RunReady has been uninstalled and all user data has been removed."
 
 Name "$(APP_NAME)"
 Caption "$(APP_CAPTION)"
@@ -168,6 +172,22 @@ Section "Uninstall"
   RMDir "$SMPROGRAMS\RunReady"
   Delete "$DESKTOP\RunReady.lnk"
 
+  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "InstallDir"
+  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "Language"
+  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "InstallLanguage"
+  DeleteRegKey /ifempty HKCU "Software\RuntimeEnvAssistant"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RuntimeEnvAssistant"
+
+  ; 静默卸载默认保留用户数据；交互式卸载询问是否一并清理，避免残留
+  IfSilent un_keep_data
+  MessageBox MB_YESNO|MB_ICONQUESTION "$(UNINSTALL_PURGE)" IDNO un_keep_data
+  RMDir /r "$LOCALAPPDATA\RuntimeEnvAssistant"
+  RMDir /r "$INSTDIR"
+  IfSilent un_done
+  MessageBox MB_OK "$(UNINSTALL_PURGED)"
+  Goto un_done
+
+  un_keep_data:
   Delete "$INSTDIR\docs\用户使用说明.md"
   Delete "$INSTDIR\docs\规则库schema说明.md"
   Delete "$INSTDIR\docs\测试报告.md"
@@ -182,12 +202,6 @@ Section "Uninstall"
   Delete "$INSTDIR\uninstall.exe"
   ; 只删除空目录：保留 data\ 与 logs\ 中的用户数据；数据目录非空时 RMDir 会静默跳过
   RMDir "$INSTDIR"
-
-  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "InstallDir"
-  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "Language"
-  DeleteRegValue HKCU "Software\RuntimeEnvAssistant" "InstallLanguage"
-  DeleteRegKey /ifempty HKCU "Software\RuntimeEnvAssistant"
-  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\RuntimeEnvAssistant"
 
   IfSilent un_done
   MessageBox MB_OK "$(UNINSTALL_DONE)"

@@ -410,4 +410,14 @@ mod tests {
         assert!(!has_cjk(&s), "leftover Chinese in {s}");
         ENGLISH.store(false, Ordering::Relaxed);
     }
+
+    #[test]
+    fn en_catalog_is_valid_and_has_live_labels() {
+        let raw: RawCatalog = serde_json::from_str(include_str!("../assets/i18n/en.json"))
+            .expect("assets/i18n/en.json 必须是合法 JSON");
+        assert!(raw.exact.contains_key("最新版"));
+        assert!(raw.exact.contains_key("最新版来源"));
+        assert_eq!(raw.exact.get("官方实时").map(String::as_str), Some("Official live"));
+        assert_eq!(raw.exact.get("规则库兜底").map(String::as_str), Some("Rule-base fallback"));
+    }
 }

@@ -9,6 +9,7 @@ mod diag;
 mod drop_target;
 mod i18n;
 mod install;
+mod live_check;
 mod model;
 mod offline;
 mod report;
@@ -17,11 +18,14 @@ mod rule_update;
 mod scan;
 mod settings;
 mod single_instance;
+mod source_check;
 mod util;
+mod view_model;
 
 use chrono::Local;
 use model::*;
 use rules::Rules;
+use view_model::*;
 use settings::Settings;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
@@ -115,6 +119,41 @@ struct ScanState {
     confirm_batch: bool,
     /// 批量安装队列：用户请求取消剩余项
     cancel: bool,
+    /// 最近一次安装队列中失败的组件 id，用于一键重试失败项
+    last_failed: Vec<String>,
+    /// 进入搜索前所在页面 / 分类 / 筛选，清空搜索时恢复现场
+    search_origin_page: i32,
+    search_origin_cat: i32,
+    search_origin_filter: i32,
+}
+
+impl ScanState {
+    /// 开始或继续搜索：只在第一次进入搜索时记住来源页面与分类筛选，连续输入不覆盖
+    fn apply_search(&mut self, q: &str, origin_page: i32) {
+        if self.query.is_empty() {
+            self.search_origin_page = origin_page;
+            self.search_origin_cat = self.current_cat;
+            self.search_origin_filter = self.filter;
+        }
+        self.query = q.to_string();
+        self.current_cat = 0;
+        self.filter = 0;
+    }
+
+    /// 清空搜索并取出要恢复的 (页面, 分类, 筛选)
+    fn clear_search(&mut self) -> (i32, i32, i32) {
+        let page = self.search_origin_page;
+        self.query.clear();
+        if page == 1 {
+            self.current_cat = self.search_origin_cat;
+            self.filter = self.search_origin_filter;
+        }
+        let out = (page, self.current_cat, self.filter);
+        self.search_origin_page = 0;
+        self.search_origin_cat = 0;
+        self.search_origin_filter = 0;
+        out
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -188,98 +227,6 @@ fn sha256_of(path: &Path) -> String {
         }
     }
     hex::encode(h.finalize())
-}
-
-fn tx_ss(v: &slint::SharedString) -> slint::SharedString {
-    i18n::tx(v).into()
-}
-
-fn tx_cats(v: Vec<CatCard>) -> Vec<CatCard> {
-    v.into_iter()
-        .map(|mut r| {
-            r.name = tx_ss(&r.name);
-            r.desc = tx_ss(&r.desc);
-            r.stat_strong = tx_ss(&r.stat_strong);
-            r.stat_weak = tx_ss(&r.stat_weak);
-            r.summary = tx_ss(&r.summary);
-            r
-        })
-        .collect()
-}
-
-fn tx_item_rows(v: Vec<ItemRow>) -> Vec<ItemRow> {
-    v.into_iter()
-        .map(|mut r| {
-            for f in [&mut r.name, &mut r.arch, &mut r.version, &mut r.status, &mut r.basis, &mut r.level, &mut r.action, &mut r.tier] {
-                *f = tx_ss(f);
-            }
-            r
-        })
-        .collect()
-}
-
-fn tx_field_rows(v: Vec<FieldRow>) -> Vec<FieldRow> {
-    v.into_iter()
-        .map(|mut r| {
-            r.label = tx_ss(&r.label);
-            r.value = tx_ss(&r.value);
-            r
-        })
-        .collect()
-}
-
-fn tx_history_rows(v: Vec<HistRow>) -> Vec<HistRow> {
-    v.into_iter()
-        .map(|mut r| {
-            r.title = tx_ss(&r.title);
-            r.result = tx_ss(&r.result);
-            r.detail = tx_ss(&r.detail);
-            r
-        })
-        .collect()
-}
-
-fn tx_custom_rows(v: Vec<CustomRow>) -> Vec<CustomRow> {
-    v.into_iter()
-        .map(|mut r| {
-            r.detail = tx_ss(&r.detail);
-            r.status = tx_ss(&r.status);
-            r
-        })
-        .collect()
-}
-
-fn tx_queue_rows(v: Vec<QueueRow>) -> Vec<QueueRow> {
-    v.into_iter()
-        .map(|mut r| {
-            r.name = tx_ss(&r.name);
-            r.stage = tx_ss(&r.stage);
-            r.detail = tx_ss(&r.detail);
-            r
-        })
-        .collect()
-}
-
-fn tx_diag_rows(v: Vec<DiagRow>) -> Vec<DiagRow> {
-    v.into_iter()
-        .map(|mut r| {
-            r.status = tx_ss(&r.status);
-            r.detail = tx_ss(&r.detail);
-            r.advice = tx_ss(&r.advice);
-            r
-        })
-        .collect()
-}
-
-fn tx_diag_needs(v: Vec<DiagNeed>) -> Vec<DiagNeed> {
-    v.into_iter()
-        .map(|mut r| {
-            r.name = tx_ss(&r.name);
-            r.status = tx_ss(&r.status);
-            r.note = tx_ss(&r.note);
-            r
-        })
-        .collect()
 }
 
 fn cache_rows(root: &Path, base: &Path) -> Vec<CacheRow> {
@@ -553,6 +500,12 @@ fn fill_diag_apps(ui: &MainWindow, apps: &[util::InstalledApp], query: &str) {
     ui.set_diag_app_msg(i18n::tx(&(msg)).into());
 }
 
+/// 首页扫描时间文案；如果系统有等待重启的更新，在第二行同步提示
+fn last_scan_label(now: &str) -> String {
+    let suffix = if util::pending_reboot_note().is_some() { " · ⚠ 系统有待重启的更新" } else { "" };
+    format!("上次扫描：{}{}", now, suffix)
+}
+
 /// 把安装过程中的进度文案归类为队列阶段标签
 fn queue_stage_of(msg: &str) -> &'static str {
     if msg.contains("校验") {
@@ -577,9 +530,42 @@ fn push_queue_rows(ui_weak: &slint::Weak<MainWindow>, qrows: &Arc<Mutex<Vec<Queu
 /// 全量扫描：内置七大类 + 用户自定义检测项（大类 7，只读）
 fn scan_with_custom(root: &Path) -> Vec<Item> {
     let rules = Rules::load(root);
-    let mut items = scan::scan_all(&rules);
+    let settings = settings::load(root);
+    let proxy = settings::effective_proxy(&settings);
+    let live = live_check::run_with_root(&rules, proxy.as_deref(), Some(root));
+    if !live.is_empty() {
+        let ok_n = live.values().filter(|v| v.source == "live").count();
+        let cached_n = live.values().filter(|v| v.source == "cached").count();
+        let fb_ids: Vec<String> = live
+            .iter()
+            .filter(|(_, v)| v.source == "fallback")
+            .map(|(id, v)| format!("{}({})", id, v.note))
+            .collect();
+        log_line(
+            root,
+            &format!(
+                "[live] 官方实时检测成功 {} 项；本地缓存复用 {} 项；规则库兜底 {} 项：{}",
+                ok_n,
+                cached_n,
+                fb_ids.len(),
+                fb_ids.join(", ")
+            ),
+        );
+    }
+    let mut items = scan::scan_all(&rules, &live);
     items.extend(custom::items(root));
+    for it in items.iter_mut() {
+        it.pinned = settings.is_pinned(&it.id);
+    }
     items
+}
+
+/// 是否处于“已忽略更新”状态：仅对检测到可更新的组件生效
+fn effective_install_url<'a>(item: &Item, r: &'a rules::ComponentRule) -> std::borrow::Cow<'a, str> {
+    if item.id == "python3" && matches!(item.latest_source.as_str(), "live" | "cached") && live_check::is_valid_python_version(&item.latest) {
+        return std::borrow::Cow::Owned(live_check::python_url(&item.latest));
+    }
+    std::borrow::Cow::Borrowed(r.url.as_str())
 }
 
 fn custom_rows(root: &Path) -> Vec<CustomRow> {
@@ -624,209 +610,11 @@ fn apply_custom_change(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &R
     };
     let now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
     save_scan_cache(root, &now, &items);
-    ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(&items)))));
-    ui.set_summary_line(i18n::tx(&(summary_line(&items))).into());
-    ui.set_last_scan_text(i18n::tx(&(format!("上次扫描：{}", now))).into());
-    refresh_rows(ui, state, rules);
+    ui.set_last_scan_text(i18n::tx(&(last_scan_label(&now))).into());
+    refresh_after_items_changed(ui, state, rules);
     refresh_custom_ui(ui, root);
 }
 
-fn summary_line(items: &[Item]) -> String {
-    let installed = items.iter().filter(|i| i.status == Status::Installed).count();
-    let missing = items.iter().filter(|i| i.status == Status::Missing).count();
-    let outdated = items.iter().filter(|i| i.status == Status::Outdated).count();
-    let unknown = items.iter().filter(|i| i.status == Status::Unknown).count();
-    if items.is_empty() {
-        "尚未扫描 · 点击右上角「扫描」开始只读检测".to_string()
-    } else {
-        format!("共 {} 项 · 已安装 {} · 缺失 {} · 可更新 {} · 未知 {}", items.len(), installed, missing, outdated, unknown)
-    }
-}
-
-fn build_cat_cards(items: &[Item]) -> Vec<CatCard> {
-    CATS.iter()
-        .map(|c| {
-            let list: Vec<&Item> = items.iter().filter(|i| i.category == c.id).collect();
-            let installed = list.iter().filter(|i| i.status == Status::Installed).count() as i32;
-            let missing = list.iter().filter(|i| i.status == Status::Missing).count() as i32;
-            let unknown = list.iter().filter(|i| i.status == Status::Unknown).count() as i32;
-            let outdated = list.iter().filter(|i| i.status == Status::Outdated).count() as i32;
-            let miss_names: Vec<String> = list.iter().filter(|i| i.status == Status::Missing).map(|i| i.name.clone()).collect();
-            let out_names: Vec<String> = list.iter().filter(|i| i.status == Status::Outdated).map(|i| i.name.clone()).collect();
-            let summary = if list.is_empty() {
-                "尚未扫描".to_string()
-            } else if !miss_names.is_empty() {
-                format!("缺失：{}", miss_names.iter().take(2).cloned().collect::<Vec<_>>().join("、"))
-            } else if !out_names.is_empty() {
-                format!("可更新：{}", out_names.iter().take(2).cloned().collect::<Vec<_>>().join("、"))
-            } else if unknown > 0 {
-                format!("无缺失；{} 项为只读/说明条目", unknown)
-            } else {
-                "全部正常".to_string()
-            };
-            let stat_strong = if list.is_empty() {
-                "".to_string()
-            } else if missing > 0 {
-                format!("缺失 {}", missing)
-            } else if outdated > 0 {
-                format!("可更新 {}", outdated)
-            } else {
-                "无缺失".to_string()
-            };
-            let mut weak_parts: Vec<String> = vec![i18n::tx(&format!("已装 {}", installed))];
-            if outdated > 0 && missing > 0 {
-                weak_parts.push(i18n::tx(&format!("可更新 {}", outdated)));
-            }
-            if unknown > 0 {
-                weak_parts.push(i18n::tx(&format!("未知 {}", unknown)));
-            }
-            let stat_weak = weak_parts.join(" · ");
-            CatCard {
-                id: c.id,
-                code: c.code.into(),
-                name: c.name.into(),
-                desc: c.desc.into(),
-                installed,
-                missing,
-                unknown,
-                outdated,
-                stat_strong: stat_strong.into(),
-                stat_weak: stat_weak.into(),
-                summary: summary.into(),
-            }
-        })
-        .collect()
-}
-
-/// 是否可以勾选加入安装队列：A 级 + 缺失/可更新 + 规则库有可用的自动安装方案
-fn is_selectable(item: &Item, rules: &Rules) -> bool {
-    item.level == Level::A && matches!(item.status, Status::Missing | Status::Outdated) && rules.can_auto_install(&item.id)
-}
-
-/// 跨七大类关键词匹配：空格分隔的多个关键词需全部命中（名称、ID、分类、检测依据、建议、规则说明/适用对象）
-fn item_matches_query(i: &Item, rules: &Rules, query_lower: &str) -> bool {
-    if query_lower.is_empty() {
-        return true;
-    }
-    let cat = cat_def(i.category);
-    let mut hay = format!(
-        "{} {} {} {} {} {}",
-        i.name, i.id, i.arch, i.basis, i.action, cat.name
-    )
-    .to_lowercase();
-    if let Some(r) = rules.get(&i.id) {
-        hay.push(' ');
-        hay.push_str(&r.desc.to_lowercase());
-        hay.push(' ');
-        hay.push_str(&r.who.to_lowercase());
-        if i18n::is_en() {
-            // 英文界面下也允许按英文名称、分类与说明搜索
-            let extra = format!(
-                "{} {} {} {} {} {} {}",
-                i18n::tx(&i.name), i18n::tx(cat.name), i18n::tx(cat.desc),
-                i18n::tx(&i.basis), i18n::tx(&i.action), i18n::tx(&r.desc), i18n::tx(&r.who)
-            );
-            hay.push(' ');
-            hay.push_str(&extra.to_lowercase());
-        }
-    }
-    query_lower.split_whitespace().all(|t| term_matches(&hay, t))
-}
-
-/// 单个关键词命中判断，支持常见简称（VC++ / VC / VCRedist → Visual C++，dotnet / netfx → .NET）
-fn term_matches(hay: &str, term: &str) -> bool {
-    if hay.contains(term) {
-        return true;
-    }
-    let alias = match term {
-        "vc++" | "vc" | "vcredist" | "visualc++" => "visual c++",
-        "dotnet" | "netfx" => ".net",
-        _ => return false,
-    };
-    hay.contains(alias)
-}
-
-fn item_in_view(i: &Item, cat: i32, filter: i32, rules: &Rules, query_lower: &str) -> bool {
-    if cat != 0 && i.category != cat {
-        return false;
-    }
-    let pass_filter = match filter {
-        1 => i.status == Status::Missing,
-        2 => i.status == Status::Installed,
-        3 => i.status == Status::Unknown,
-        4 => i.status == Status::Outdated,
-        5 => tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated),
-        6 => tier_key_for(rules, &i.id) == "common",
-        _ => true,
-    };
-    pass_filter && item_matches_query(i, rules, query_lower)
-}
-
-fn build_rows(
-    items: &[Item],
-    rules: &Rules,
-    cat: i32,
-    filter: i32,
-    selected: &std::collections::HashSet<String>,
-    query: &str,
-) -> Vec<ItemRow> {
-    let q = query.trim().to_lowercase();
-    items
-        .iter()
-        .enumerate()
-        .filter(|(_, i)| item_in_view(i, cat, filter, rules, &q))
-        .map(|(idx, i)| {
-            let tk = tier_key_for(rules, &i.id);
-            ItemRow {
-                idx: idx as i32,
-                name: i.name.clone().into(),
-                arch: i.arch.clone().into(),
-                version: if i.version.is_empty() { "—".to_string() } else { i.version.clone() }.into(),
-                status: i.status.label().into(),
-                tone: i.status.tone(),
-                basis: i.basis.clone().into(),
-                path: i.path.clone().into(),
-                level: i.level.label().into(),
-                level_tone: i.level.tone(),
-                tier: tier_short(tk).into(),
-                tier_tone: tier_tone(tk),
-                action: i.action.clone().into(),
-                checkable: is_selectable(i, rules),
-                checked: selected.contains(&i.id),
-            }
-        })
-        .collect()
-}
-
-fn tier_key_for<'a>(rules: &'a Rules, id: &str) -> &'a str {
-    rules.get(id).map(|r| r.tier_key()).unwrap_or("optional")
-}
-
-fn tier_short(key: &str) -> &'static str {
-    match key {
-        "common" => "常用",
-        "specific" => "特定",
-        _ => "按需",
-    }
-}
-
-fn tier_tone(key: &str) -> i32 {
-    match key {
-        "common" => 0,
-        "specific" => 1,
-        _ => 2,
-    }
-}
-
-fn tier_full(key: &str) -> &'static str {
-    match key {
-        "common" => "常用推荐：大多数电脑容易缺失，建议优先补齐，不必等报错",
-        "specific" => "仅特定软件或硬件需要：一般不用装，等对应软件或设备提示缺失再补",
-        _ => "按需：看具体软件或使用场景再装，不用全装",
-    }
-}
-
-/// 首页全局概览：把七大类扫描结果汇总成「需要什么」
 fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
     if items.is_empty() {
         ui.set_has_scan(false);
@@ -837,21 +625,21 @@ fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
         ui.set_home_need_common_btn(i18n::tx(&("只看常用缺失")).into());
         return;
     }
-    let installed = items.iter().filter(|i| i.status == Status::Installed).count();
+    let installed = items.iter().filter(|i| effective_status(i) == Status::Installed).count();
     let missing = items.iter().filter(|i| i.status == Status::Missing).count();
-    let outdated = items.iter().filter(|i| i.status == Status::Outdated).count();
+    let outdated = items.iter().filter(|i| effective_status(i) == Status::Outdated).count();
     let unknown = items.iter().filter(|i| i.status == Status::Unknown).count();
     let common_pending: Vec<&Item> = items
         .iter()
-        .filter(|i| tier_key_for(rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated))
+        .filter(|i| tier_key_for(rules, &i.id) == "common" && matches!(effective_status(i), Status::Missing | Status::Outdated))
         .collect();
     let optional_pending = items
         .iter()
-        .filter(|i| tier_key_for(rules, &i.id) == "optional" && matches!(i.status, Status::Missing | Status::Outdated))
+        .filter(|i| tier_key_for(rules, &i.id) == "optional" && matches!(effective_status(i), Status::Missing | Status::Outdated))
         .count();
     let specific_pending = items
         .iter()
-        .filter(|i| tier_key_for(rules, &i.id) == "specific" && matches!(i.status, Status::Missing | Status::Outdated))
+        .filter(|i| tier_key_for(rules, &i.id) == "specific" && matches!(effective_status(i), Status::Missing | Status::Outdated))
         .count();
     let common_total = items.iter().filter(|i| tier_key_for(rules, &i.id) == "common").count();
     let cm = common_pending.len();
@@ -912,7 +700,7 @@ fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
         let selectable = rows.iter().filter(|r| r.checkable).count();
         let all_selected = selectable > 0 && rows.iter().filter(|r| r.checkable).all(|r| r.checked);
         let visible_items: Vec<&Item> = s.items.iter().filter(|i| item_in_view(i, s.current_cat, s.filter, rules, &q)).collect();
-        let pending = visible_items.iter().filter(|i| matches!(i.status, Status::Missing | Status::Outdated)).count();
+        let pending = visible_items.iter().filter(|i| matches!(effective_status(i), Status::Missing | Status::Outdated)).count();
         let pending_selectable = visible_items.iter().filter(|i| is_selectable(i, rules)).count();
         (rows, count, selectable, all_selected, s.query.trim().to_string(), pending, pending.saturating_sub(pending_selectable))
     };
@@ -948,6 +736,79 @@ fn refresh_rows(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
     refresh_home_needs(ui, &items_now, rules);
 }
 
+/// 刷新首页/分类卡片上的统计数字和顶部汇总
+fn refresh_catalog_header(ui: &MainWindow, items: &[Item]) {
+    ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(items)))));
+    ui.set_summary_line(i18n::tx(&(summary_line(items))).into());
+}
+
+/// 条目状态变化后的统一刷新：分类卡片、汇总、当前列表与首页概览，详情打开时一并同步
+fn refresh_after_items_changed(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
+    let items = state.lock().unwrap().items.clone();
+    refresh_catalog_header(ui, &items);
+    refresh_rows(ui, state, rules);
+    if ui.get_detail_open() {
+        fill_detail(ui, ui.get_detail_idx().max(0) as usize, &items, rules);
+    }
+}
+
+fn enter_search_view(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules, q: &str) {
+    if q.is_empty() {
+        return;
+    }
+    {
+        let mut s = state.lock().unwrap();
+        s.apply_search(q, ui.get_page());
+    }
+    ui.set_current_cat(0);
+    ui.set_filter(0);
+    ui.set_page(1);
+    refresh_rows(ui, state, rules);
+    let n = state
+        .lock()
+        .unwrap()
+        .items
+        .iter()
+        .filter(|i| item_in_view(i, 0, 0, rules, &q.to_lowercase()))
+        .count();
+    ui.set_status_text(i18n::tx(&(format!("搜索“{}”：匹配 {} 项（跨七大类，仅查询本机规则库）", q, n))).into());
+}
+
+/// 清空搜索并返回进入搜索前的页面：从首页搜索就回首页，从分类页搜索就回原分类
+fn clear_search_and_restore(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Rules) {
+    let (origin_page, cat, filter, visible) = {
+        let mut s = state.lock().unwrap();
+        let (page, cat, filter) = s.clear_search();
+        let visible = s.items.iter().filter(|i| item_in_view(i, cat, filter, rules, "")).count();
+        (page, cat, filter, visible)
+    };
+    ui.set_search_query("".into());
+    ui.set_search_active(false);
+    if origin_page == 1 {
+        ui.set_current_cat(cat);
+        ui.set_filter(filter);
+        ui.set_page(1);
+        if cat == 0 {
+            let (title, desc) = match filter {
+                5 => ("常用推荐 · 待补项（跨七大类）", "只列出常用推荐档位里缺失或可更新的项；这类组件大多数电脑都需要，建议优先补齐"),
+                6 => ("常用推荐 · 全部（跨七大类）", "常用推荐档位目前都已安装或正常；这里仍可查看这 7 项的版本与检测依据"),
+                _ => ("全部组件（跨七大类）", "全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签"),
+            };
+            ui.set_cat_title(i18n::tx(&(title)).into());
+            ui.set_cat_desc(i18n::tx(&(desc)).into());
+        } else {
+            let c = cat_def(cat);
+            ui.set_cat_title(i18n::tx(&(c.name)).into());
+            ui.set_cat_desc(i18n::tx(&(c.desc)).into());
+        }
+        refresh_rows(ui, state, rules);
+        ui.set_status_text(i18n::tx(&(format!("已清除搜索：显示 {} 项", visible))).into());
+    } else {
+        ui.set_page(origin_page);
+        ui.set_status_text(i18n::tx(&("已清除搜索")).into());
+    }
+}
+
 fn detail_url(item: &Item, rules: &Rules) -> String {
     if let Some(r) = rules.get(&item.id) {
         if !r.url.is_empty() {
@@ -960,16 +821,35 @@ fn detail_url(item: &Item, rules: &Rules) -> String {
     String::new()
 }
 
+/// 已安装的 A 级运行库中支持原地修复/重装的组件（只读扫描仍保持只读，用户主动点击详情按钮才触发）
+fn can_reinstall(item: &Item, rules: &Rules) -> bool {
+    item.level == Level::A
+        && item.status == Status::Installed
+        && rules.can_auto_install(&item.id)
+        && matches!(item.id.as_str(), "vc2015_x64" | "vc2015_x86" | "webview2")
+}
+
 fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
     let Some(item) = items.get(idx) else { return };
     let cat = cat_def(item.category);
     let r = rules.get(&item.id);
+    let ignored = ignored_update(item);
+    let st = effective_status(item);
     let mut rows: Vec<FieldRow> = Vec::new();
     let mut push = |k: &str, v: String| {
         rows.push(FieldRow { label: k.to_string().into(), value: if v.is_empty() { "—".to_string() } else { v }.into() });
     };
     push("架构", item.arch.clone());
     push("版本", item.version.clone());
+    if !item.latest.is_empty() {
+        push("最新版", item.latest.clone());
+        let src = match item.latest_source.as_str() {
+            "live" => "官方实时",
+            "cached" => "本地缓存",
+            _ => "规则库兜底",
+        };
+        push("最新版来源", src.to_string());
+    }
     let level_text = format!("{} · {}", i18n::tx(item.level.label()), i18n::tx(item.level.risk()));
     push("处置级别", level_text);
     let how = match item.level {
@@ -981,11 +861,29 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
     push("常见程度", tier_full(tier_key_for(rules, &item.id)).to_string());
     push("检测依据", item.basis.clone());
     push("安装位置", item.path.clone());
-    push("建议操作", item.action.clone());
+    if item.pinned {
+        push(
+            "更新策略",
+            if ignored {
+                "已忽略更新：固定当前版本，不再提示可更新（详情页可恢复）".to_string()
+            } else {
+                "已标记忽略更新（当前未检测到可更新版本）".to_string()
+            },
+        );
+    }
+    push(
+        "建议操作",
+        if ignored {
+            "已忽略此组件的版本更新（详情页可恢复更新检查）".to_string()
+        } else {
+            item.action.clone()
+        },
+    );
     if let Some(r) = r {
         push("说明", r.desc.clone());
         push("谁需要它", r.who.clone());
-        let src = if r.url.is_empty() { i18n::tx(&r.source_note) } else { format!("{}\n{}", i18n::tx(&r.source_note), r.url) };
+        let url_display = effective_install_url(item, r);
+        let src = if r.url.is_empty() { i18n::tx(&r.source_note) } else { format!("{}\n{}", i18n::tx(&r.source_note), url_display) };
         push("安装来源", src);
         push("预计大小", if r.size_mb > 0.0 { format!("约 {:.0} MB", r.size_mb) } else { "—".into() });
         push("是否需要重启", if r.reboot { "通常需要重启后生效（本工具不会自动重启）".into() } else { "一般不需要重启".into() });
@@ -1002,26 +900,37 @@ fn fill_detail(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules) {
     ui.set_detail_idx(idx as i32);
     ui.set_d_title(i18n::tx(&(item.name.clone())).into());
     ui.set_d_category(i18n::tx(&(format!("{} {} · {}", cat.code, i18n::tx(cat.name), i18n::tx(cat.desc)))).into());
-    ui.set_d_status(i18n::tx(&(item.status.label())).into());
-    ui.set_d_tone(item.status.tone());
-    ui.set_d_action(i18n::tx(&(item.action.clone())).into());
+    ui.set_d_status(i18n::tx(&(if ignored { "已忽略更新".to_string() } else { st.label().to_string() })).into());
+    ui.set_d_tone(if ignored { 2 } else { st.tone() });
+    let action_text = if ignored {
+        "已忽略此组件的版本更新（详情页可恢复更新检查）".to_string()
+    } else {
+        item.action.clone()
+    };
+    ui.set_d_action(i18n::tx(&(action_text)).into());
     ui.set_detail_rows(ModelRc::new(VecModel::from(tx_field_rows(rows))));
+    let repairable = can_reinstall(item, rules);
     let can_install = item.level == Level::A
-        && matches!(item.status, Status::Missing | Status::Outdated)
+        && (matches!(st, Status::Missing | Status::Outdated) || repairable)
         && rules.can_auto_install(&item.id);
     ui.set_d_can_install(can_install);
-    ui.set_d_install_label(i18n::tx(&(if item.status == Status::Outdated { "更新到最新版" } else { "安装" })).into());
+    ui.set_d_install_label(i18n::tx(&(if st == Status::Outdated { "更新到最新版" } else if repairable { "修复 / 重装" } else { "安装" })).into());
     ui.set_d_has_url(!detail_url(item, rules).is_empty());
+    ui.set_d_can_pin(item.status == Status::Outdated || item.pinned);
+    ui.set_d_pinned(item.pinned);
+    ui.set_d_pin_label(i18n::tx(&(if item.pinned { "恢复更新检查" } else { "忽略此更新" })).into());
     ui.set_detail_open(true);
 }
 
 fn copy_text_for_item(item: &Item) -> String {
     let cat = cat_def(item.category);
+    let status_text = if ignored_update(item) { "已忽略更新".to_string() } else { effective_status(item).label().to_string() };
+    let action_text = if ignored_update(item) { "已忽略此组件的版本更新（详情页可恢复更新检查）".to_string() } else { item.action.clone() };
     let text = format!(
         "【RunReady · 检测信息】\n条目：{}（{}）\n分类：{} {}\n状态：{}\n架构：{}\n版本：{}\n级别：{}\n检测依据：{}\n路径：{}\n建议：{}",
-        item.name, item.id, cat.code, cat.name, item.status.label(), item.arch,
+        item.name, item.id, cat.code, cat.name, status_text, item.arch,
         if item.version.is_empty() { "—" } else { &item.version }, item.level.label(), item.basis,
-        if item.path.is_empty() { "—" } else { &item.path }, item.action
+        if item.path.is_empty() { "—" } else { &item.path }, action_text
     );
     i18n::tx(&text)
 }
@@ -1029,7 +938,8 @@ fn copy_text_for_item(item: &Item) -> String {
 fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules, state: &Arc<Mutex<ScanState>>) {
     let Some(item) = items.get(idx) else { return };
     let Some(r) = rules.get(&item.id) else { return };
-    if item.level != Level::A || !rules.can_auto_install(&item.id) {
+    let reinstall = item.status == Status::Installed;
+    if item.level != Level::A || !rules.can_auto_install(&item.id) || (reinstall && !can_reinstall(item, rules)) {
         ui.set_status_text(i18n::tx(&("该条目不是 A 级可自动安装项，只提供官方页面引导")).into());
         return;
     }
@@ -1044,9 +954,16 @@ fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules, stat
     let size = if r.size_mb > 0.0 { format!("约 {:.0} MB", r.size_mb) } else { "未知".into() };
     let admin = if r.needs_admin || r.kind == "dism" { "需要（仅安装时弹出一次 UAC）" } else { "不需要（当前用户级）" };
     let reboot = if r.reboot { "通常需要重启后生效，不会自动重启" } else { "一般不需要" };
-    let rows = vec![
+    let status_action = if reinstall {
+        "重新运行官方安装包进行修复 / 覆盖重装"
+    } else if item.status == Status::Outdated {
+        "覆盖升级到最新版"
+    } else {
+        "安装官方版本"
+    };
+    let mut rows = vec![
         FieldRow { label: "组件".into(), value: format!("{}（{}）", i18n::tx(&item.name), item.id).into() },
-        FieldRow { label: "当前状态".into(), value: format!("{}，将{}", item.status.label(), if item.status == Status::Outdated { "覆盖升级到最新版" } else { "安装官方版本" }).into() },
+        FieldRow { label: "当前状态".into(), value: format!("{}，将{}", item.status.label(), status_action).into() },
         FieldRow { label: "安装方式".into(), value: kind_text.into() },
         FieldRow { label: "来源".into(), value: src.into() },
         FieldRow { label: "预计大小".into(), value: size.into() },
@@ -1054,13 +971,28 @@ fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules, stat
         FieldRow { label: "管理员权限".into(), value: admin.into() },
         FieldRow { label: "是否需要重启".into(), value: reboot.into() },
     ];
+    if reinstall {
+        rows.push(FieldRow {
+            label: "修复说明".into(),
+            value: if item.id.starts_with("vc2015") {
+                "调用微软官方安装包的 /repair 参数原地修复，不会先卸载现有运行库；修复后仍会复验。".into()
+            } else {
+                "重新运行微软官方安装包覆盖修复，不会先卸载现有运行库；修复后仍会复验。".into()
+            },
+        });
+    }
     state.lock().unwrap().confirm_batch = false;
     ui.set_confirm_batch(false);
     ui.set_confirm_idx(idx as i32);
-    ui.set_confirm_title(i18n::tx(&(format!("确认安装：{}", item.name))).into());
-    ui.set_confirm_btn_label(i18n::tx(&("确认下载并安装")).into());
+    ui.set_confirm_title(i18n::tx(&(if reinstall { format!("确认修复 / 重装：{}", item.name) } else { format!("确认安装：{}", item.name) })).into());
+    ui.set_confirm_btn_label(i18n::tx(&(if reinstall { "确认修复 / 重装" } else { "确认下载并安装" })).into());
     ui.set_confirm_rows(ModelRc::new(VecModel::from(tx_field_rows(rows))));
-    ui.set_confirm_note(i18n::tx(&("流程：只从官方白名单域名下载 → 校验 SHA-256（规则库提供时）与 Authenticode 数字签名 → 尝试创建系统还原点 → 运行官方安装器 → 安装后重新检测复验。取消不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。")).into());
+    let mut note = i18n::tx(&("流程：只从官方白名单域名下载 → 校验 SHA-256（规则库提供时）与 Authenticode 数字签名 → 尝试创建系统还原点（整批一次、尽力而为；系统保护未开启或 24 小时内创建过可能失败，不代表可回滚）→ 运行官方安装器 → 安装后重新检测复验。取消不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。"));
+    note = format!("{}\n{}", note, i18n::tx(install::restore_preflight_note()));
+    if let Some(reboot_note) = util::pending_reboot_note() {
+        note = format!("{}\n\n⚠ {}", note, i18n::tx(&reboot_note));
+    }
+    ui.set_confirm_note(note.into());
     ui.set_confirm_open(true);
     ui.set_detail_open(false);
 }
@@ -1126,9 +1058,23 @@ fn open_batch_confirm(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Ru
     ui.set_confirm_title(i18n::tx(&(format!("确认批量安装：{} 个组件", items.len()))).into());
     ui.set_confirm_btn_label(i18n::tx(&(format!("确认并依次安装（{}）", items.len()))).into());
     ui.set_confirm_rows(ModelRc::new(VecModel::from(tx_field_rows(rows))));
-    ui.set_confirm_note(i18n::tx(&("流程：确认后按列表顺序逐个处理——每个都从官方白名单域名（或官方 winget 源）下载 → 校验 SHA-256 与数字签名 → 尝试创建系统还原点 → 运行官方安装器 → 装完立刻复验；同一时间只跑一个安装器，可点「取消剩余」跳过尚未开始的项。取消本弹窗不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。")).into());
+    let mut note = i18n::tx(&("流程：确认后按列表顺序逐个处理——每个都从官方白名单域名（或官方 winget 源）下载 → 校验 SHA-256 与数字签名 → 尝试创建系统还原点（整批一次、尽力而为；系统保护未开启或 24 小时内创建过可能失败，winget 不创建，不代表可回滚）→ 运行官方安装器 → 装完立刻复验；同一时间只跑一个安装器，可点「取消剩余」跳过尚未开始的项。取消本弹窗不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。"));
+    note = format!("{}\n{}", note, i18n::tx(install::restore_preflight_note()));
+    if let Some(reboot_note) = util::pending_reboot_note() {
+        note = format!("{}\n\n⚠ {}", note, i18n::tx(&reboot_note));
+    }
+    ui.set_confirm_note(note.into());
     ui.set_confirm_open(true);
     ui.set_detail_open(false);
+}
+
+/// 进程内安装队列互斥：防止并发触发两条安装队列（即使界面 busy 状态未来调整也不会重叠执行）
+static INSTALL_QUEUE_BUSY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+struct InstallQueueGuard;
+impl Drop for InstallQueueGuard {
+    fn drop(&mut self) {
+        INSTALL_QUEUE_BUSY.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// 安装队列执行器：单条安装和批量安装共用（同一时间只允许一个安装器运行）
@@ -1139,6 +1085,7 @@ fn start_install_queue(
     root: PathBuf,
     ids: Vec<String>,
     batch: bool,
+    force_reinstall: bool,
     settings_snapshot: Settings,
 ) {
     let Some(ui) = ui_weak.upgrade() else { return };
@@ -1149,6 +1096,20 @@ fn start_install_queue(
     if ids.is_empty() {
         ui.set_status_text(i18n::tx(&("没有可安装的组件")).into());
         return;
+    }
+    if INSTALL_QUEUE_BUSY
+        .compare_exchange(false, true, std::sync::atomic::Ordering::SeqCst, std::sync::atomic::Ordering::SeqCst)
+        .is_err()
+    {
+        ui.set_status_text(i18n::tx(&("已有安装任务在执行，请等待完成")).into());
+        return;
+    }
+    let queue_guard = InstallQueueGuard;
+    // 按规则库的 after 约束调整安装先后顺序（例如先装 VC++ 运行库，再装依赖它的 .NET 组件）
+    let original_ids = ids.clone();
+    let ids = rules.order_install_ids(&ids);
+    if ids != original_ids {
+        log_line(&root, &format!("[queue] 按依赖顺序调整安装队列：{}", ids.join(" -> ")));
     }
     let items_snapshot = state.lock().unwrap().items.clone();
     let names: Vec<String> = ids
@@ -1165,6 +1126,9 @@ fn start_install_queue(
     state.lock().unwrap().cancel = false;
     ui.set_busy(true);
     ui.set_queue_running(batch);
+    ui.set_queue_retry_count(0);
+    ui.set_queue_retry_label(i18n::tx(&("")).into());
+    state.lock().unwrap().last_failed.clear();
     ui.set_busy_text(i18n::tx(&(if batch { format!("准备批量安装 {} 个组件…", ids.len()) } else { "准备安装…".to_string() })).into());
     ui.set_status_text(i18n::tx(&(format!("正在准备安装：{}", names[0]))).into());
     // 初始化安装队列面板：所有条目先显示「排队中」
@@ -1176,19 +1140,51 @@ fn start_install_queue(
     ui.set_queue_headline(i18n::tx(&(if batch { format!("共 {} 项，等待开始", names.len()) } else { "等待开始".to_string() })).into());
 
     std::thread::spawn(move || {
+        let _queue_guard = queue_guard;
+        let reboot_reasons = util::pending_reboot_reasons();
+        if !reboot_reasons.is_empty() {
+            log_line(&root, &format!("[queue] 检测到系统待重启（{}），继续按用户确认执行安装", reboot_reasons.join("、")));
+        }
         let total = ids.len();
         let mut done = 0usize;
         let mut ok_n = 0usize;
         let mut fail_n = 0usize;
         let mut skipped = 0usize;
+        let mut up_to_date = 0usize;
+        let mut failed_ids: Vec<String> = Vec::new();
         let mut last_msg = String::new();
         let mut last_now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let mut new_items: Vec<Item> = items_snapshot.clone();
         let base_dir = settings::downloads_dir(&root, &settings_snapshot);
         let proxy = settings::effective_proxy(&settings_snapshot);
+        // 安装前解析一次实时版本：Python 的官方安装包地址随最新稳定版动态生成
+        let mut rules_for_install = rules.clone();
+        let live_now = live_check::run_with_root(&rules, proxy.as_deref(), Some(root.as_path()));
+        if let Some(lr) = live_now.get("python3") {
+            if matches!(lr.source.as_str(), "live" | "cached") && live_check::is_valid_python_version(&lr.latest) {
+                if let Some(r) = rules_for_install.components.get_mut("python3") {
+                    r.url = live_check::python_url(&lr.latest);
+                }
+            }
+        }
+        // 修复 / 重装模式：VC++ 运行库使用微软官方 /repair 参数；WebView2 继续使用官方 /install 覆盖修复
+        if force_reinstall && ids.len() == 1 && ids[0].starts_with("vc2015") {
+            if let Some(r) = rules_for_install.components.get_mut(&ids[0]) {
+                for a in r.silent_args.iter_mut() {
+                    if a == "/install" {
+                        *a = "/repair".to_string();
+                    }
+                }
+            }
+        }
         let qrows: Arc<Mutex<Vec<QueueRow>>> = Arc::new(Mutex::new(
             names.iter().map(|n| QueueRow { name: n.clone().into(), stage: "排队中".into(), tone: 0, detail: "等待开始".into() }).collect(),
         ));
+        // 预下载窗口：与当前项安装并行，提前下载后面 2 项（各用独立取消标记，互不影响）
+        const PREFETCH_AHEAD: usize = 2;
+        let mut prefetch_handles: Vec<(String, Arc<std::sync::atomic::AtomicBool>, std::thread::JoinHandle<()>)> = Vec::new();
+        // 整批安装只尝试创建一次系统还原点，后续组件复用该还原点
+        let mut restore_state = install::RestoreState::default();
 
         for (i, id) in ids.iter().enumerate() {
             if state.lock().unwrap().cancel {
@@ -1204,6 +1200,77 @@ fn start_install_queue(
                 break;
             }
             let name = names[i].clone();
+            // 同类工具通行做法（Ninite / winget）：安装前再次确认当前状态，已是最新则跳过，不重复下载和安装
+            let already_current = new_items
+                .iter()
+                .find(|it| it.id == *id)
+                .map(|it| it.status == Status::Installed)
+                .unwrap_or(false);
+            if already_current && !force_reinstall {
+                // 该项已是最新：若后台正在预下载它，立即取消并回收，避免白下载
+                if let Some(pos) = prefetch_handles.iter().position(|(pid, _, _)| pid == id) {
+                    let (_, flag, handle) = prefetch_handles.remove(pos);
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = handle.join();
+                }
+                up_to_date += 1;
+                log_line(&root, &format!("[queue] {} 当前已是最新，跳过安装", id));
+                let note = "检测到已是最新，跳过安装".to_string();
+                if let Ok(mut q) = qrows.lock() {
+                    if let Some(row) = q.get_mut(i) {
+                        row.stage = "已跳过".into();
+                        row.tone = 0;
+                        row.detail = note.clone().into();
+                    }
+                }
+                push_queue_rows(
+                    &ui_weak,
+                    &qrows,
+                    format!("已处理 {}/{} · 已是最新跳过 {} · 成功 {} · 失败 {}", i + 1, total, up_to_date, ok_n, fail_n),
+                );
+                let _ = ui_weak.upgrade_in_event_loop(|ui| {
+                    ui.set_busy_text(i18n::tx(&("检测到已是最新，跳过安装")).into());
+                });
+                last_msg = note;
+                last_now = Local::now().format("%Y-%m-%d %H:%M:%S").to_string();
+                continue;
+            }
+            // 如果队列中已提前预下载了这一项，先等它结束，避免和正式下载同时写同一个缓存文件
+            if let Some(pos) = prefetch_handles.iter().position(|(pid, _, _)| pid == id) {
+                let (_, _, handle) = prefetch_handles.remove(pos);
+                let _ = handle.join();
+            }
+            // 安装当前项的同时，后台并行预下载后面最多 2 项（只下载并校验，不安装、不弹 UAC）
+            let prefetch_end = (i + 1 + PREFETCH_AHEAD).min(total);
+            for j in (i + 1)..prefetch_end {
+                let next_id = ids[j].clone();
+                if prefetch_handles.iter().any(|(pid, _, _)| pid == &next_id) {
+                    continue;
+                }
+                let next_installed = new_items
+                    .iter()
+                    .find(|it| it.id == next_id)
+                    .map(|it| it.status == Status::Installed)
+                    .unwrap_or(false);
+                if next_installed || !rules_for_install.can_auto_install(&next_id) {
+                    continue;
+                }
+                let root_pf = root.clone();
+                let rules_pf = rules_for_install.clone();
+                let base_pf = base_dir.clone();
+                let proxy_pf = proxy.clone();
+                let next_pf = next_id.clone();
+                let cancel_pf = Arc::new(std::sync::atomic::AtomicBool::new(false));
+                let cancel_thread = cancel_pf.clone();
+                let handle = std::thread::spawn(move || {
+                    if let Err(e) = install::prefetch(&root_pf, &rules_pf, &next_pf, &base_pf, proxy_pf.as_deref(), Some(cancel_thread.as_ref())) {
+                        if !e.contains("已取消预下载") {
+                            log_line(&root_pf, &format!("[prefetch] {} 预下载失败（正式安装时会重试）：{}", next_pf, e));
+                        }
+                    }
+                });
+                prefetch_handles.push((next_id, cancel_pf, handle));
+            }
             let ui_prog = ui_weak.clone();
             let prefix = if batch { format!("（{}/{}）{}：", i + 1, total, name) } else { String::new() };
             let q_prog = qrows.clone();
@@ -1231,7 +1298,7 @@ fn start_install_queue(
             };
             let _ = &name_prog;
             push_queue_rows(&ui_weak, &qrows, if batch { format!("（{}/{}）{}", i + 1, total, name) } else { name.clone() });
-            let outcome = install::run_install(&root, &rules, id, &base_dir, proxy.as_deref(), &progress);
+            let outcome = install::run_install(&root, &rules_for_install, id, &base_dir, proxy.as_deref(), &progress, &mut restore_state);
 
             // 安装后重新检测复验
             if let Ok(mut q) = qrows.lock() {
@@ -1253,7 +1320,11 @@ fn start_install_queue(
             let (ok_flag, msg) = if !outcome.ok {
                 (false, outcome.message.clone())
             } else if verified {
-                (true, format!("安装完成，复验通过：{} 已检测到。{}", name, outcome.message))
+                if force_reinstall {
+                    (true, format!("修复 / 重装完成，复验通过：{} 已检测到。{}", name, outcome.message))
+                } else {
+                    (true, format!("安装完成，复验通过：{} 已检测到。{}", name, outcome.message))
+                }
             } else if outcome.reboot {
                 (true, format!("安装程序已结束，复验需要重启后确认。{}", outcome.message))
             } else {
@@ -1282,19 +1353,21 @@ fn start_install_queue(
                 format!("已处理 {}/{} · 成功 {} · 失败 {}", i + 1, total, ok_n + if ok_flag { 1 } else { 0 }, fail_n + if ok_flag { 0 } else { 1 }),
             );
             log_line(&root, &format!("[install] {} 复验={} 结果={}", id, verified, msg));
+            let log_note = if outcome.log_path.is_empty() { String::new() } else { format!(" · 日志 {}", outcome.log_path) };
             let detail = format!(
-                "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}",
+                "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}{}",
                 outcome.exit_code,
                 if outcome.source.is_empty() { "—" } else { &outcome.source },
                 if outcome.sha256.is_empty() { "—" } else { &outcome.sha256 },
                 if outcome.file.is_empty() { "—" } else { &outcome.file },
-                outcome.message
+                outcome.message,
+                log_note
             );
             append_history(
                 &root,
                 HistoryEntry {
                     time: Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-                    title: name.clone(),
+                    title: if force_reinstall { format!("{}（重新安装）", name) } else { name.clone() },
                     result: if ok_flag { "成功".into() } else { "失败".into() },
                     ok: ok_flag,
                     detail,
@@ -1304,6 +1377,7 @@ fn start_install_queue(
                 ok_n += 1;
             } else {
                 fail_n += 1;
+                failed_ids.push(id.clone());
             }
             done += 1;
             last_msg = msg.clone();
@@ -1327,12 +1401,23 @@ fn start_install_queue(
                 ui.set_status_text(i18n::tx(&(msg.clone())).into());
             });
         }
+        // 队列取消或提前结束时，通知并等待全部预下载线程停止，避免释放队列锁后仍后台写缓存文件
+        for (_, flag, handle) in prefetch_handles.drain(..) {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = handle.join();
+        }
 
         let mut final_msg = if batch {
             if skipped > 0 {
-                format!("批量安装已取消：完成 {} 项（成功 {}，失败 {}），跳过 {} 项", done, ok_n, fail_n, skipped)
+                if up_to_date > 0 {
+                    format!("批量安装已取消：完成 {} 项（成功 {}，失败 {}），跳过 {} 项，{} 项已是最新跳过", done, ok_n, fail_n, skipped, up_to_date)
+                } else {
+                    format!("批量安装已取消：完成 {} 项（成功 {}，失败 {}），跳过 {} 项", done, ok_n, fail_n, skipped)
+                }
+            } else if up_to_date > 0 {
+                format!("批量安装完成：共 {} 项，成功 {}，失败 {}，{} 项已是最新跳过（详情见最近操作记录）", total, ok_n, fail_n, up_to_date)
             } else {
-                format!("批量安装完成：共 {} 项，成功 {}，失败 {}（详情见最近操作记录）", done, ok_n, fail_n)
+                format!("批量安装完成：共 {} 项，成功 {}，失败 {}（详情见最近操作记录）", total, ok_n, fail_n)
             }
         } else {
             last_msg.clone()
@@ -1348,7 +1433,10 @@ fn start_install_queue(
         let ru_fin = rules.clone();
         let now_fin = last_now.clone();
         let q_final = qrows.lock().map(|q| q.clone()).unwrap_or_default();
-        let q_headline = format!("共 {} 项 · 成功 {} · 失败 {} · 跳过 {}", total, ok_n, fail_n, skipped);
+        let q_headline = format!("共 {} 项 · 成功 {} · 失败 {} · 跳过 {}", total, ok_n, fail_n, skipped + up_to_date);
+        let retry_count = failed_ids.len() as i32;
+        let retry_label = if retry_count > 0 { i18n::tx(&format!("重试失败项（{}）", retry_count)) } else { String::new() };
+        let failed_fin = failed_ids.clone();
         let base_fin = base_dir.clone();
         let set_fin = settings_snapshot.clone();
         let _ = ui_weak.upgrade_in_event_loop(move |ui| {
@@ -1356,15 +1444,17 @@ fn start_install_queue(
                 let mut s = st_fin.lock().unwrap();
                 s.items = new_items.clone();
                 s.cancel = false;
+                s.last_failed = failed_fin.clone();
             }
             ui.set_busy(false);
             ui.set_queue_running(false);
+            ui.set_queue_retry_count(retry_count);
+            ui.set_queue_retry_label(retry_label.into());
             ui.set_busy_text(i18n::tx(&("")).into());
             ui.set_queue_rows(ModelRc::new(VecModel::from(tx_queue_rows(q_final))));
             ui.set_queue_headline(i18n::tx(&(q_headline)).into());
-            ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(&new_items)))));
-            ui.set_summary_line(i18n::tx(&(summary_line(&new_items))).into());
-            ui.set_last_scan_text(i18n::tx(&(format!("上次扫描：{}", now_fin))).into());
+            refresh_catalog_header(&ui, &new_items);
+            ui.set_last_scan_text(i18n::tx(&(last_scan_label(&now_fin))).into());
             ui.set_status_text(i18n::tx(&(final_msg.clone())).into());
             refresh_rows(&ui, &st_fin, &ru_fin);
             ui.set_history_rows(ModelRc::new(VecModel::from(tx_history_rows(history_rows(&root2)))));
@@ -1426,7 +1516,13 @@ fn main() -> Result<(), slint::PlatformError> {
     refresh_custom_ui(&ui, &root);
 
     // 上一次扫描缓存：先展示，再后台刷新
-    if let Some((time, items)) = load_scan_cache(&root) {
+    if let Some((time, mut items)) = load_scan_cache(&root) {
+        {
+            let s = settings_store.lock().unwrap();
+            for it in items.iter_mut() {
+                it.pinned = s.is_pinned(&it.id);
+            }
+        }
         ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(&items)))));
         ui.set_last_scan_text(i18n::tx(&(format!("上次扫描：{}（显示缓存，正在后台刷新）", time))).into());
         ui.set_summary_line(i18n::tx(&(summary_line(&items))).into());
@@ -1453,7 +1549,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 }
                 ui.set_scanning(true);
                 ui.set_scan_btn_text(i18n::tx(&("扫描中…")).into());
-                ui.set_status_text(i18n::tx(&("正在只读扫描七大类运行环境…")).into());
+                ui.set_status_text(i18n::tx(&("正在只读扫描七大类运行环境，并查询官方最新版…")).into());
             }
             std::thread::spawn(move || {
                 let t0 = Instant::now();
@@ -1473,13 +1569,17 @@ fn main() -> Result<(), slint::PlatformError> {
                         let mut s = st.lock().unwrap();
                         s.items = items.clone();
                     }
-                    ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(&items)))));
-                    ui.set_summary_line(i18n::tx(&(summary_line(&items))).into());
-                    ui.set_last_scan_text(i18n::tx(&(format!("上次扫描：{}", now2))).into());
+                    refresh_catalog_header(&ui, &items);
+                    ui.set_last_scan_text(i18n::tx(&(last_scan_label(&now2))).into());
                     ui.set_scanning(false);
                     ui.set_scan_btn_text(i18n::tx(&("重新扫描")).into());
                     ui.set_status_text(i18n::tx(&(format!("扫描完成，用时 {:.1} 秒（只读，未修改系统）", secs))).into());
-                    refresh_rows(&ui, &st, &rules_ui);
+                    let typed = ui.get_search_query().trim().to_string();
+                    if typed.is_empty() {
+                        refresh_rows(&ui, &st, &rules_ui);
+                    } else {
+                        enter_search_view(&ui, &st, &rules_ui, &typed);
+                    }
                     // 调试用：REA_DEMO_CUSTOM_ADD=名称|exe/dir/service|目标 扫描完成后自动添加一条自定义检测项
                     if let Ok(v) = std::env::var("REA_DEMO_CUSTOM_ADD") {
                         let parts: Vec<&str> = v.split('|').collect();
@@ -1495,8 +1595,7 @@ fn main() -> Result<(), slint::PlatformError> {
                                         s.items = merged.clone();
                                     }
                                     save_scan_cache(&root_c, &now2, &merged);
-                                    ui.set_cats(ModelRc::new(VecModel::from(tx_cats(build_cat_cards(&merged)))));
-                                    ui.set_summary_line(i18n::tx(&(summary_line(&merged))).into());
+                                    refresh_catalog_header(&ui, &merged);
                                     refresh_rows(&ui, &st, &rules_ui);
                                     refresh_custom_ui(&ui, &root_c);
                                 }
@@ -1668,24 +1767,46 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text(i18n::tx(&("还没有扫描结果，请先点右上角「重新扫描」后再搜索")).into());
                 return;
             }
-            {
-                let mut s = state.lock().unwrap();
-                s.query = q.clone();
-                s.current_cat = 0;
-                s.filter = 0;
+            enter_search_view(&ui, &state, &rules, &q);
+        });
+    }
+
+    // 回调：顶部搜索框输入即实时搜索（扫完后的条目才响应；清空时恢复进入搜索前的页面）
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_search_changed(move |q| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                return;
             }
-            ui.set_current_cat(0);
-            ui.set_filter(0);
-            ui.set_page(1);
-            refresh_rows(&ui, &state, &rules);
-            let n = state
-                .lock()
-                .unwrap()
-                .items
-                .iter()
-                .filter(|i| item_in_view(i, 0, 0, &rules, &q.to_lowercase()))
-                .count();
-            ui.set_status_text(i18n::tx(&(format!("搜索“{}”：匹配 {} 项（跨七大类，仅查询本机规则库）", q, n))).into());
+            let q = q.trim().to_string();
+            if q.is_empty() {
+                if !state.lock().unwrap().query.is_empty() {
+                    clear_search_and_restore(&ui, &state, &rules);
+                }
+                return;
+            }
+            if state.lock().unwrap().items.is_empty() {
+                return;
+            }
+            enter_search_view(&ui, &state, &rules, &q);
+        });
+    }
+
+    // 回调：搜索框内联 × 清空
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        ui.on_search_cleared(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if !state.lock().unwrap().query.is_empty() {
+                clear_search_and_restore(&ui, &state, &rules);
+            } else {
+                ui.set_search_query("".into());
+            }
         });
     }
 
@@ -1696,21 +1817,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let rules = rules.clone();
         ui.on_clear_search(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
-            {
-                let mut s = state.lock().unwrap();
-                s.query.clear();
-                s.current_cat = 0;
-                s.filter = 0;
-            }
-            ui.set_search_query("".into());
-            ui.set_current_cat(0);
-            ui.set_filter(0);
-            ui.set_cat_title(i18n::tx(&("全部组件（跨七大类）")).into());
-            ui.set_cat_desc(i18n::tx(&("全局扫描汇总：把七个分类里的条目放在一起看，按状态筛选；常用推荐、按需、仅特定软件需要三档见每行标签")).into());
-            ui.set_page(1);
-            refresh_rows(&ui, &state, &rules);
-            let total = state.lock().unwrap().items.len();
-            ui.set_status_text(i18n::tx(&(format!("已清除搜索：显示全部组件（跨七大类，共 {} 项）", total))).into());
+            clear_search_and_restore(&ui, &state, &rules);
         });
     }
 
@@ -1786,7 +1893,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let has_pending = {
                 let s = state.lock().unwrap();
                 s.items.iter().any(|i| {
-                    tier_key_for(&rules, &i.id) == "common" && matches!(i.status, Status::Missing | Status::Outdated)
+                    tier_key_for(&rules, &i.id) == "common" && matches!(effective_status(i), Status::Missing | Status::Outdated)
                 })
             };
             let filter = if has_pending { 5 } else { 6 };
@@ -1846,6 +1953,64 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // 回调：详情里点「忽略此更新 / 恢复更新检查」
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        ui.on_pin_toggle(move |idx| {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() {
+                ui.set_status_text(i18n::tx(&("有任务在执行，请稍候再修改更新策略")).into());
+                return;
+            }
+            let idx = idx.max(0) as usize;
+            let Some((id, name)) = ({
+                let s = state.lock().unwrap();
+                s.items.get(idx).map(|i| (i.id.clone(), i.name.clone()))
+            }) else {
+                return;
+            };
+            let now_pinned = {
+                let mut set = settings_store.lock().unwrap();
+                let now_pinned = set.toggle_pinned(&id);
+                if let Err(e) = settings::save(&root, &set) {
+                    set.set_pinned(&id, !now_pinned);
+                    drop(set);
+                    ui.set_status_text(i18n::tx(&(format!("保存更新策略失败：{}", e))).into());
+                    return;
+                }
+                now_pinned
+            };
+            {
+                let mut s = state.lock().unwrap();
+                for it in s.items.iter_mut() {
+                    if it.id == id {
+                        it.pinned = now_pinned;
+                    }
+                }
+                if now_pinned {
+                    s.selected.remove(&id);
+                }
+            }
+            refresh_after_items_changed(&ui, &state, &rules);
+            let log_msg = if now_pinned {
+                format!("[pin] 忽略更新：{}（{}）", name, id)
+            } else {
+                format!("[pin] 恢复更新检查：{}（{}）", name, id)
+            };
+            log_line(&root, &log_msg);
+            let msg = if now_pinned {
+                format!("已忽略 {} 的版本更新（不再提示可更新；可在详情页恢复）", name)
+            } else {
+                format!("已恢复 {} 的版本更新检查", name)
+            };
+            ui.set_status_text(i18n::tx(&(msg)).into());
+        });
+    }
+
     // 回调：取消确认
     {
         let ui_weak = ui.as_weak();
@@ -1871,18 +2036,51 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_status_text(i18n::tx(&("已有安装任务在执行，请等待完成")).into());
                 return;
             }
-            let (batch, ids) = {
+            let (batch, ids, force_reinstall) = {
                 let s = state.lock().unwrap();
                 if s.confirm_batch {
                     let ids: Vec<String> = s.items.iter().filter(|i| s.selected.contains(&i.id) && is_selectable(i, &rules)).map(|i| i.id.clone()).collect();
-                    (true, ids)
+                    (true, ids, false)
                 } else {
-                    let id = s.items.get(idx.max(0) as usize).map(|i| i.id.clone());
-                    (false, id.into_iter().collect::<Vec<_>>())
+                    let item = s.items.get(idx.max(0) as usize);
+                    let id = item.map(|i| i.id.clone());
+                    let force = item.map(|i| i.status == Status::Installed).unwrap_or(false)
+                        && item.map(|i| can_reinstall(i, &rules)).unwrap_or(false);
+                    (false, id.into_iter().collect::<Vec<_>>(), force)
                 }
             };
             let set_snapshot = settings_store_ok.lock().unwrap().clone();
-            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, batch, set_snapshot);
+            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, batch, force_reinstall, set_snapshot);
+        });
+    }
+
+    // 回调：一键重试最近一次安装队列中失败的组件
+    {
+        let ui_weak = ui.as_weak();
+        let state = state.clone();
+        let rules = rules.clone();
+        let root = root.clone();
+        let settings_store_retry = settings_store.clone();
+        ui.on_retry_failed(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() {
+                ui.set_status_text(i18n::tx(&("已有安装任务在执行，请等待完成")).into());
+                return;
+            }
+            let ids: Vec<String> = {
+                let s = state.lock().unwrap();
+                s.last_failed
+                    .iter()
+                    .filter(|id| s.items.iter().any(|i| &i.id == *id && is_selectable(i, &rules)))
+                    .cloned()
+                    .collect()
+            };
+            if ids.is_empty() {
+                ui.set_status_text(i18n::tx(&("没有可重试的失败项")).into());
+                return;
+            }
+            let set_snapshot = settings_store_retry.lock().unwrap().clone();
+            start_install_queue(ui_weak.clone(), state.clone(), rules.clone(), root.clone(), ids, true, false, set_snapshot);
         });
     }
 
@@ -2534,11 +2732,15 @@ fn main() -> Result<(), slint::PlatformError> {
     // 回调：清空安装队列面板记录
     {
         let ui_weak = ui.as_weak();
+        let state = state.clone();
         ui.on_clear_queue(move || {
             if let Some(ui) = ui_weak.upgrade() {
                 if ui.get_busy() {
                     return;
                 }
+                state.lock().unwrap().last_failed.clear();
+                ui.set_queue_retry_count(0);
+                ui.set_queue_retry_label(i18n::tx(&("")).into());
                 ui.set_queue_rows(ModelRc::new(VecModel::from(tx_queue_rows(Vec::<QueueRow>::new()))));
                 ui.set_queue_headline(i18n::tx(&("")).into());
             }
@@ -2580,7 +2782,8 @@ fn main() -> Result<(), slint::PlatformError> {
                     return;
                 }
             };
-            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy };
+            let pinned_ids = settings_store.lock().unwrap().pinned_ids.clone();
+            let ns = Settings { download_dir: dir, cache_limit_mb: limit, proxy, pinned_ids };
             if let Err(e) = settings::save(&root, &ns) {
                 ui.set_settings_msg(i18n::tx(&(e.clone())).into());
                 ui.set_status_text(i18n::tx(&(format!("设置未保存：{}", e))).into());
@@ -2610,6 +2813,8 @@ fn main() -> Result<(), slint::PlatformError> {
         let ui_weak = ui.as_weak();
         let root = root.clone();
         let settings_store = settings_store.clone();
+        let state = state.clone();
+        let rules = rules.clone();
         ui.on_reset_settings(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() || ui.get_scanning() {
@@ -2625,7 +2830,21 @@ fn main() -> Result<(), slint::PlatformError> {
             *settings_store.lock().unwrap() = ns.clone();
             sync_settings_inputs(&ui, &ns, &root);
             refresh_cache_ui(&ui, &root, &settings_store);
-            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统）");
+            let has_items = {
+                let mut s = state.lock().unwrap();
+                let has = !s.items.is_empty();
+                if has {
+                    for it in s.items.iter_mut() {
+                        it.pinned = false;
+                    }
+                    s.selected.clear();
+                }
+                has
+            };
+            if has_items {
+                refresh_after_items_changed(&ui, &state, &rules);
+            }
+            log_line(&root, "[settings] 已恢复默认设置（下载目录=data\\downloads，缓存上限=2048 MB，代理=跟随系统，已清除忽略更新列表）");
             ui.set_settings_msg(i18n::tx(&("已恢复默认设置")).into());
             ui.set_status_text(i18n::tx(&("已恢复默认设置：缓存目录 data\\downloads · 上限 2048 MB · 代理跟随系统")).into());
         });
@@ -2716,6 +2935,106 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 });
             });
+        });
+    }
+
+    // 回调：官方源健康自检（规则校验 + 实时源解析 + A 级下载源巡检，全部只读）
+    {
+        let ui_weak = ui.as_weak();
+        let root = root.clone();
+        let settings_store = settings_store.clone();
+        ui.on_check_download_sources(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            if ui.get_busy() || ui.get_scanning() || ui.get_rules_busy() {
+                ui.set_rules_msg(i18n::tx(&("有任务在执行，请稍候再自检")).into());
+                return;
+            }
+            let rules = Rules::load(&root);
+            let ns = settings_store.lock().unwrap().clone();
+            let proxy = settings::effective_proxy(&ns);
+            ui.set_rules_busy(true);
+            ui.set_rules_msg(i18n::tx(&("正在自检规则库、实时源解析与 A 级下载源…")).into());
+            ui.set_status_text(i18n::tx(&("官方源自检：正在校验规则库并探测实时源与下载地址…")).into());
+            let ui_weak = ui_weak.clone();
+            let root = root.clone();
+            std::thread::spawn(move || {
+                let validation = rule_update::validate_current(&rules);
+                let providers = live_check::probe_providers(&rules, proxy.as_deref());
+                let out = source_check::check(&rules, proxy.as_deref());
+                let prov_ok = providers.iter().filter(|p| p.ok).count();
+                let prov_skip = providers.iter().filter(|p| p.skipped).count();
+                let prov_checked = providers.len().saturating_sub(prov_skip);
+                for p in &providers {
+                    log_line(&root, &format!("[self-check] 实时源 {}：{}", p.label, p.detail));
+                }
+                match &validation {
+                    Ok(()) => log_line(&root, "[self-check] 规则库校验通过"),
+                    Err(e) => log_line(&root, &format!("[self-check] 规则库校验失败：{}", e)),
+                }
+                for r in &out.rows {
+                    log_line(&root, &format!("[source-check] {} {}：{}", r.id, r.name, r.detail));
+                }
+                let mut summary = format!(
+                    "规则库校验{} · 实时源解析 {}/{} 正常{} · A 级直链 {} 项可用 {} 异常 {} · 跳过 {}（winget / DISM 无固定直链）",
+                    if validation.is_ok() { "通过" } else { "异常" },
+                    prov_ok,
+                    prov_checked,
+                    if prov_skip > 0 { format!(" · 跳过 {}（官方无实时接口，按规则库兜底）", prov_skip) } else { String::new() },
+                    out.direct_total,
+                    out.ok_count,
+                    out.fail_count,
+                    out.skipped_count
+                );
+                if let Some(p) = &out.used_proxy {
+                    summary.push_str(&format!(" · 代理 {}", p));
+                }
+                log_line(&root, &format!("[self-check] 汇总：{}", summary));
+                let mut rows: Vec<SourceCheckRow> = Vec::new();
+                if let Err(e) = &validation {
+                    rows.push(SourceCheckRow {
+                        title: "规则库自检".into(),
+                        detail: format!("异常：{}", e).into(),
+                        tone: 2,
+                    });
+                }
+                for p in &providers {
+                    rows.push(SourceCheckRow {
+                        title: format!("实时源 · {}", p.label).into(),
+                        detail: p.detail.clone().into(),
+                        tone: if p.ok { 3 } else if p.skipped { 1 } else { 2 },
+                    });
+                }
+                for r in &out.rows {
+                    rows.push(SourceCheckRow {
+                        title: r.name.clone().into(),
+                        detail: r.detail.clone().into(),
+                        tone: r.tone,
+                    });
+                }
+                let brief = format!(
+                    "官方源自检完成：规则库{}，实时源 {}/{} 正常{}，直链 {}/{} 可用",
+                    if validation.is_ok() { "通过" } else { "异常" },
+                    prov_ok,
+                    prov_checked,
+                    if prov_skip > 0 { format!("（另有 {} 项官方无实时接口）", prov_skip) } else { String::new() },
+                    out.ok_count,
+                    out.direct_total
+                );
+                let _ = ui_weak.upgrade_in_event_loop(move |ui| {
+                    ui.set_rules_busy(false);
+                    ui.set_source_summary(i18n::tx(&(summary.clone())).into());
+                    ui.set_source_rows(ModelRc::new(VecModel::from(rows)));
+                    ui.set_source_open(true);
+                    ui.set_rules_msg(i18n::tx(&(brief.clone())).into());
+                    ui.set_status_text(i18n::tx(&(brief)).into());
+                });
+            });
+        });
+        let ui_weak_close = ui.as_weak();
+        ui.on_close_source_check(move || {
+            if let Some(ui) = ui_weak_close.upgrade() {
+                ui.set_source_open(false);
+            }
         });
     }
 
@@ -3118,7 +3437,69 @@ mod tests {
             path: String::new(),
             level,
             action: String::new(),
+            latest: String::new(),
+            latest_source: String::new(),
+            pinned: false,
         }
+    }
+
+    #[test]
+    fn search_origin_is_restored_after_clearing() {
+        let mut s = ScanState { current_cat: 3, filter: 4, ..Default::default() };
+        s.apply_search("vc++", 1);
+        assert_eq!(s.query, "vc++");
+        assert_eq!((s.current_cat, s.filter), (0, 0), "搜索视图不保留原分类筛选");
+        // 连续输入不覆盖最初的来源分类与筛选
+        s.apply_search("vc++ x64", 1);
+        assert_eq!((s.search_origin_cat, s.search_origin_filter), (3, 4));
+        let (page, cat, filter) = s.clear_search();
+        assert_eq!((page, cat, filter), (1, 3, 4));
+        assert!(s.query.is_empty());
+        assert_eq!((s.search_origin_page, s.search_origin_cat, s.search_origin_filter), (0, 0, 0));
+        // 从设置页发起搜索，清空后应回设置页
+        s.apply_search("cuda", 4);
+        let (page, _, _) = s.clear_search();
+        assert_eq!(page, 4);
+    }
+
+    #[test]
+    fn pinned_outdated_item_is_treated_as_installed_and_not_selectable() {
+        let rules = Rules::embedded();
+        let mut it = test_item("vc2015_x64", 1, Status::Outdated, Level::A);
+        assert!(rules.can_auto_install(&it.id), "测试前提：vc2015_x64 应为 A 级可自动安装项");
+        assert!(is_selectable(&it, &rules));
+        it.pinned = true;
+        assert!(ignored_update(&it));
+        assert_eq!(effective_status(&it), Status::Installed);
+        assert!(!is_selectable(&it, &rules), "已忽略更新的条目不应参与批量勾选");
+        let sel = std::collections::HashSet::new();
+        let rows = build_rows(std::slice::from_ref(&it), &rules, 0, 0, &sel, "");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].status.as_str(), "已忽略更新");
+        assert!(!rows[0].checkable);
+        assert!(!item_in_view(&it, 0, 4, &rules, ""));
+        assert!(item_in_view(&it, 0, 2, &rules, ""));
+        let line = summary_line(std::slice::from_ref(&it));
+        assert!(line.contains("已安装 1") && line.contains("可更新 0"), "统计应把忽略更新按已安装计：{}", line);
+        // 恢复更新检查后重新变回可更新、可勾选
+        it.pinned = false;
+        assert_eq!(effective_status(&it), Status::Outdated);
+        assert!(item_in_view(&it, 0, 4, &rules, ""));
+        assert!(is_selectable(&it, &rules));
+    }
+
+    #[test]
+    fn reinstall_only_for_supported_installed_components() {
+        let rules = Rules::embedded();
+        let vc = test_item("vc2015_x64", 0, Status::Installed, Level::A);
+        assert!(can_reinstall(&vc, &rules));
+        let mut outdated = vc.clone();
+        outdated.status = Status::Outdated;
+        assert!(!can_reinstall(&outdated, &rules));
+        let missing = test_item("vc2015_x86", 0, Status::Missing, Level::A);
+        assert!(!can_reinstall(&missing, &rules));
+        let other = test_item("dotnet8_desktop", 1, Status::Installed, Level::A);
+        assert!(!can_reinstall(&other, &rules));
     }
 
     #[test]
@@ -3198,5 +3579,20 @@ mod tests {
         assert_eq!(build_rows(&items, &r, 4, 0, &sel, "cuda").len(), 1, "搜索可叠加分类范围");
         assert_eq!(build_rows(&items, &r, 1, 0, &sel, "cuda").len(), 0, "分类外条目不命中");
         assert_eq!(build_rows(&items, &r, 0, 2, &sel, "framework").len(), 1, "搜索可叠加状态筛选");
+    }
+
+    #[test]
+    fn python_install_url_follows_live_version_only_when_live() {
+        let rules = Rules::embedded();
+        let rule = rules.get("python3").unwrap();
+        let mut item = test_item("python3", 2, Status::Outdated, Level::A);
+        item.latest_source = "live".into();
+        item.latest = "3.16.0".into();
+        assert_eq!(
+            effective_install_url(&item, rule).as_ref(),
+            "https://www.python.org/ftp/python/3.16.0/python-3.16.0-amd64.exe"
+        );
+        item.latest_source = "fallback".into();
+        assert_eq!(effective_install_url(&item, rule).as_ref(), rule.url.as_str());
     }
 }

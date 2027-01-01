@@ -1,0 +1,6 @@
+[
+  {
+    "binary": { "os": "windows", "architecture": "x64", "image_type": "jre" },
+    "version": { "semver": "25.0.1+8.0.LTS", "openjdk_version": "25.0.1+8-LTS" }
+  }
+]
