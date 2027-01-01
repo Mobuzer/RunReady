@@ -2,6 +2,7 @@ use crate::rules::Rules;
 use crate::util::*;
 use sha2::{Digest, Sha256};
 use std::io::{Read, Write};
+use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -98,9 +99,14 @@ fn cancelled(cancel: Option<&AtomicBool>) -> bool {
     cancel.map(|c| c.load(Ordering::Relaxed)).unwrap_or(false)
 }
 
+/// 任一层取消信号（单项跳过 / 整批取消剩余）生效即停止下载
+fn cancelled_any(item: Option<&AtomicBool>, queue: Option<&AtomicBool>) -> bool {
+    cancelled(item) || cancelled(queue)
+}
+
 /// 下载并在网络类错误时最多重试 2 次（总计 3 次尝试），避免偶发断流直接失败
 fn download(url: &str, dest: &Path, proxy: Option<&str>, progress: &dyn Fn(String)) -> Result<(), String> {
-    download_cancellable(url, dest, proxy, progress, None)
+    download_cancellable(url, dest, proxy, progress, None, None)
 }
 
 fn download_cancellable(
@@ -109,26 +115,27 @@ fn download_cancellable(
     proxy: Option<&str>,
     progress: &dyn Fn(String),
     cancel: Option<&AtomicBool>,
+    queue_cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
     let mut last = String::new();
     for attempt in 1..=3 {
-        if cancelled(cancel) {
+        if cancelled_any(cancel, queue_cancel) {
             return Err(PREFETCH_CANCELLED.to_string());
         }
         if attempt > 1 {
             progress("下载中断，正在重试…".to_string());
             for _ in 0..(attempt - 1) {
-                if cancelled(cancel) {
+                if cancelled_any(cancel, queue_cancel) {
                     return Err(PREFETCH_CANCELLED.to_string());
                 }
                 std::thread::sleep(Duration::from_secs(1));
             }
         }
-        match download_once(url, dest, proxy, progress, cancel) {
+        match download_once(url, dest, proxy, progress, cancel, queue_cancel) {
             Ok(()) => return Ok(()),
             Err(e) => {
                 // 预下载被队列取消：不删分片，留待下次续传
-                if cancelled(cancel) || e.contains(PREFETCH_CANCELLED) {
+                if cancelled_any(cancel, queue_cancel) || e.contains(PREFETCH_CANCELLED) {
                     return Err(PREFETCH_CANCELLED.to_string());
                 }
                 // 416：本地残留分片与服务器文件不匹配，删除后从头重试
@@ -160,8 +167,9 @@ fn download_once(
     proxy: Option<&str>,
     progress: &dyn Fn(String),
     cancel: Option<&AtomicBool>,
+    queue_cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
-    if cancelled(cancel) {
+    if cancelled_any(cancel, queue_cancel) {
         return Err(PREFETCH_CANCELLED.to_string());
     }
     if let Some(parent) = dest.parent() {
@@ -169,9 +177,10 @@ fn download_once(
     }
     let tmp = dest.with_extension("part");
     let partial: u64 = std::fs::metadata(&tmp).map(|m| m.len()).unwrap_or(0);
+    // 较短的连接/读取超时：既避免弱网长时间卡死，也让「取消剩余」能及时停止后台预下载
     let mut agent = ureq::AgentBuilder::new()
-        .timeout_connect(Duration::from_secs(20))
-        .timeout_read(Duration::from_secs(120))
+        .timeout_connect(Duration::from_secs(15))
+        .timeout_read(Duration::from_secs(20))
         .user_agent("RuntimeEnvAssistant/0.1");
     if let Some(p) = proxy {
         let pr = ureq::Proxy::new(p).map_err(|e| format!("代理地址无效（{}）：{}", p, e))?;
@@ -203,7 +212,7 @@ fn download_once(
     let mut last_tick_bytes: u64 = got;
     let mut speed_bps: f64 = 0.0;
     loop {
-        if cancelled(cancel) {
+        if cancelled_any(cancel, queue_cancel) {
             return Err(PREFETCH_CANCELLED.to_string());
         }
         let n = reader.read(&mut buf).map_err(|e| format!("下载中断：{}", e))?;
@@ -372,22 +381,36 @@ fn ps_quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// 通过 UAC 提权运行一段 PowerShell 脚本，返回其退出码
+/// 通过 UAC 提权运行一段 PowerShell 脚本，返回其退出码。
+/// 外层查询进程用 CREATE_NO_WINDOW、内层提权进程用 -WindowStyle Hidden，避免蓝色控制台窗口闪现/抢焦点；
+/// UAC 安全桌面提示会显示为已签名的 Windows PowerShell，这是预期行为。
 fn run_elevated_ps(inner: &str) -> Result<i32, String> {
     let utf16: Vec<u8> = inner.encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
     let enc = b64(&utf16);
     let outer = format!(
-        "try {{ $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-EncodedCommand','{}') -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('ELEVATE|' + $_.Exception.Message); exit 1 }}",
+        "try {{ $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile','-NonInteractive','-WindowStyle','Hidden','-ExecutionPolicy','Bypass','-EncodedCommand','{}') -Verb RunAs -WindowStyle Hidden -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('ELEVATE|' + $_.Exception.Message); exit 1 }}",
         enc
     );
     let out = Command::new("powershell.exe")
         .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &outer])
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|e| format!("无法启动提权进程：{}", e))?;
     let stdout = decode_console(&out.stdout);
     let stderr = decode_console(&out.stderr);
-    if stdout.contains("ELEVATE|") || (out.status.code() == Some(1) && (stdout.contains("canceled") || stderr.contains("canceled") || stdout.contains("取消") || stderr.contains("取消"))) {
-        return Err("用户取消了管理员授权（UAC），未做任何改动".to_string());
+    if stdout.contains("ELEVATE|")
+        || (out.status.code() == Some(1)
+            && (stdout.contains("canceled") || stderr.contains("canceled") || stdout.contains("取消") || stderr.contains("取消")))
+    {
+        let detail = stdout
+            .lines()
+            .find(|l| l.contains("取消") || l.contains("canceled"))
+            .or_else(|| stderr.lines().find(|l| l.contains("取消") || l.contains("canceled")))
+            .unwrap_or("");
+        if detail.contains("取消") || detail.contains("canceled") {
+            return Err("用户取消了管理员授权（UAC），未做任何改动".to_string());
+        }
+        return Err("UAC 管理员授权未通过，未做任何改动".to_string());
     }
     Ok(out.status.code().unwrap_or(-1))
 }
@@ -428,9 +451,17 @@ fn run_elevated(file: &str, args: &[String], marker: &Path, restore: &mut Restor
 fn run_direct(file: &str, args: &[String]) -> Result<i32, String> {
     let st = Command::new(file)
         .args(args)
+        .creation_flags(CREATE_NO_WINDOW)
         .status()
         .map_err(|e| format!("无法启动安装程序：{}", e))?;
     Ok(st.code().unwrap_or(-1))
+}
+
+/// winget 是否可用（Windows 10/11 的「应用安装程序」）；不可用时提前给出明确提示而不是提权后报未知退出码
+fn winget_available() -> bool {
+    crate::util::run_ps("if (Get-Command winget.exe -ErrorAction SilentlyContinue) { 'YES' } else { 'NO' }")
+        .map(|s| s.trim().eq_ignore_ascii_case("YES"))
+        .unwrap_or(false)
 }
 
 /// 安装前只读预检系统还原点可用性（提权前能读到的信息有限，诚实说明而非承诺可用）
@@ -503,6 +534,15 @@ fn wait_msi_idle(root: &Path, progress: &dyn Fn(String)) -> Result<(), String> {
         std::thread::sleep(Duration::from_secs(2));
     }
     Ok(())
+}
+
+/// 结合组件给出更准确的失败说明：DirectX 安装器在部分环境会以 -9 退出，
+/// 明确这是安装器返回值，避免用户误以为 RunReady 自身崩溃。
+fn failure_reason_for(id: &str, code: i32) -> String {
+    if id == "dx9" && code == -9 {
+        return "DirectX 9 安装器返回退出码 -9，安装可能未完成。这是微软 DirectX 安装器返回的退出码，不是 RunReady 程序异常；可能由静默安装参数不兼容、系统策略或安全软件拦截、安装组件未落地导致。请先重新扫描确认状态；仍缺失时，可运行 Windows Update 后重试，或使用微软官方在线安装包手动安装 DirectX 最终用户运行时。".to_string();
+    }
+    failure_reason(code)
 }
 
 /// 常见安装器失败退出码的用户可读说明
@@ -659,6 +699,11 @@ pub fn run_install(
             run_elevated("dism.exe", &args, &marker, restore)
         }
         "winget" => {
+            if !winget_available() {
+                let msg = "未检测到 winget（Windows「应用安装程序」），无法通过 winget 自动安装；请先在 Microsoft Store 安装/修复「应用安装程序」后重试，或改用软件提供的官方入口手动下载。".to_string();
+                crate::log_line(root, &format!("[install] {} 无法开始：{}", id, msg));
+                return Outcome::fail(msg);
+            }
             let mut args = vec![
                 "install".to_string(), "--id".into(), rule.winget_id.clone(), "-e".into(),
                 "--source".into(), "winget".into(),
@@ -688,7 +733,7 @@ pub fn run_install(
             } else if code == 9009 {
                 format!("安装程序启动失败（退出码 9009），{}", rp_note)
             } else {
-                format!("{}，{}", failure_reason(code), rp_note)
+                format!("{}，{}", failure_reason_for(id, code), rp_note)
             };
             if ok && (rule.reboot || reboot) {
                 msg.push_str(" 该组件通常需要重启后生效，本工具不会自动重启。");
@@ -712,8 +757,9 @@ pub fn prefetch(
     base_dir: &Path,
     proxy: Option<&str>,
     cancel: Option<&AtomicBool>,
+    queue_cancel: Option<&AtomicBool>,
 ) -> Result<(), String> {
-    if cancelled(cancel) {
+    if cancelled_any(cancel, queue_cancel) {
         return Err(PREFETCH_CANCELLED.to_string());
     }
     let Some(rule) = rules.get(id) else {
@@ -755,8 +801,8 @@ pub fn prefetch(
         }
     }
     crate::log_line(root, &format!("[prefetch] 开始预下载 {} → {}（{}）", id, file.display(), host));
-    download_cancellable(&rule.url, &file, proxy, &|_| {}, cancel)?;
-    if cancelled(cancel) {
+    download_cancellable(&rule.url, &file, proxy, &|_| {}, cancel, queue_cancel)?;
+    if cancelled_any(cancel, queue_cancel) {
         return Err(PREFETCH_CANCELLED.to_string());
     }
     let sha = sha256_file(&file).unwrap_or_default();
@@ -788,6 +834,16 @@ mod tests {
         assert!(failure_reason(-2147023294).contains("取消"));
         assert!(failure_reason(-2147024882).contains("资源不足"));
         assert!(failure_reason(42).contains("42"));
+    }
+
+    #[test]
+    fn dx9_minus_nine_explains_installer_not_app_crash() {
+        let s = failure_reason_for("dx9", -9);
+        assert!(s.contains("DirectX 9"), "got: {}", s);
+        assert!(s.contains("-9"), "got: {}", s);
+        assert!(s.contains("不是 RunReady 程序异常"), "got: {}", s);
+        assert!(s.contains("重新扫描") && s.contains("Windows Update"), "got: {}", s);
+        assert_eq!(failure_reason_for("git", -9), failure_reason(-9));
     }
 
     #[test]
@@ -878,6 +934,21 @@ mod tests {
         assert!(parse_signature_output("", "Microsoft Corporation").unwrap_err().contains("异常结果"));
         assert!(parse_signature_output("garbage", "Microsoft Corporation").unwrap_err().contains("异常结果"));
         assert!(parse_signature_output("VALID|CN=Microsoft Corporation|", "Microsoft").unwrap_err().contains("签名主体不匹配"));
+    }
+
+    #[test]
+    fn cancel_any_flag_stops_prefetch_for_both_signals() {
+        let none: Option<&AtomicBool> = None;
+        let item = AtomicBool::new(false);
+        let queue = AtomicBool::new(false);
+        assert!(!cancelled_any(None, None));
+        assert!(!cancelled_any(Some(&item), Some(&queue)));
+        queue.store(true, Ordering::SeqCst);
+        assert!(cancelled_any(Some(&item), Some(&queue)), "整批取消应立即停止后台预下载");
+        queue.store(false, Ordering::SeqCst);
+        item.store(true, Ordering::SeqCst);
+        assert!(cancelled_any(Some(&item), Some(&queue)), "单项跳过应停止该预下载线程");
+        assert!(!cancelled_any(none, None));
     }
 
     #[test]

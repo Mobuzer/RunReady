@@ -1,6 +1,6 @@
 [package]
 name = "runtime-env-assistant"
-version = "1.2.3"
+version = "1.2.4"
 edition = "2021"
 description = "RunReady —— Windows 运行依赖只读检测与官方安全补齐工具"
 build = "build.rs"

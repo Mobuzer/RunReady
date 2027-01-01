@@ -119,6 +119,8 @@ struct ScanState {
     confirm_batch: bool,
     /// 批量安装队列：用户请求取消剩余项
     cancel: bool,
+    /// 当前安装队列的取消令牌：取消按钮、预下载线程与队列循环共享（实现立即停止预下载）
+    cancel_token: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// 最近一次安装队列中失败的组件 id，用于一键重试失败项
     last_failed: Vec<String>,
     /// 进入搜索前所在页面 / 分类 / 筛选，清空搜索时恢复现场
@@ -506,6 +508,11 @@ fn last_scan_label(now: &str) -> String {
     format!("上次扫描：{}{}", now, suffix)
 }
 
+/// 把可选退出码整理成界面/历史记录可读文本：避免历史里出现 `Some(-9)` 这类 Rust 调试输出
+fn exit_code_label(code: Option<i32>) -> String {
+    code.map(|c| c.to_string()).unwrap_or_else(|| "—".to_string())
+}
+
 /// 把安装过程中的进度文案归类为队列阶段标签
 fn queue_stage_of(msg: &str) -> &'static str {
     if msg.contains("校验") {
@@ -644,11 +651,26 @@ fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
     let common_total = items.iter().filter(|i| tier_key_for(rules, &i.id) == "common").count();
     let cm = common_pending.len();
     let common_line = if cm == 0 {
-        format!("常用推荐（{} 项）都已安装或正常，没有待补项", common_total)
+        i18n::tx(&(format!("常用推荐（{} 项）都已安装或正常，没有待补项", common_total)))
     } else {
-        let names: Vec<String> = common_pending.iter().take(3).map(|i| i.name.clone()).collect();
-        let more = if cm > 3 { format!(" 等 {} 项", cm) } else { String::new() };
-        format!("{}：{}{}", if cm > 6 { "常用推荐待补较多" } else { "常用推荐待补" }, names.join("、"), more)
+        let names: Vec<String> = common_pending.iter().take(3).map(|i| i18n::tx(&i.name)).collect();
+        let prefix = if cm > 6 {
+            i18n::tr("常用推荐待补较多", "Many common recommendations pending")
+        } else {
+            i18n::tr("常用推荐待补", "Common recommendations pending")
+        };
+        let sep = i18n::tr("、", ", ");
+        let more = if cm > 3 {
+            if i18n::is_en() {
+                format!(" and {} more", cm)
+            } else {
+                format!(" 等 {} 项", cm)
+            }
+        } else {
+            String::new()
+        };
+        let colon = i18n::tr("：", ": ");
+        format!("{}{}{}{}", prefix, colon, names.join(sep), more)
     };
     ui.set_has_scan(true);
     ui.set_home_need_title(i18n::tx(&(format!(
@@ -659,7 +681,7 @@ fn refresh_home_needs(ui: &MainWindow, items: &[Item], rules: &Rules) {
             installed,
             unknown
         ))).into());
-    ui.set_home_need_common(i18n::tx(&(common_line)).into());
+    ui.set_home_need_common(common_line.into());
     ui.set_home_need_other(i18n::tx(&(format!(
             "按需待补 {} 项 · 仅特定软件需要 {} 项 · 未知 {} 项（只读）。全部按官方清单按需下载，不是全网运行库合集",
             optional_pending, specific_pending, unknown
@@ -989,12 +1011,23 @@ fn open_confirm(ui: &MainWindow, idx: usize, items: &[Item], rules: &Rules, stat
     ui.set_confirm_rows(ModelRc::new(VecModel::from(tx_field_rows(rows))));
     let mut note = i18n::tx(&("流程：只从官方白名单域名下载 → 校验 SHA-256（规则库提供时）与 Authenticode 数字签名 → 尝试创建系统还原点（整批一次、尽力而为；系统保护未开启或 24 小时内创建过可能失败，不代表可回滚）→ 运行官方安装器 → 安装后重新检测复验。取消不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。"));
     note = format!("{}\n{}", note, i18n::tx(install::restore_preflight_note()));
+    if r.needs_admin || r.kind == "dism" || r.kind == "winget" {
+        note = format!("{}\n{}", note, uac_note());
+    }
     if let Some(reboot_note) = util::pending_reboot_note() {
         note = format!("{}\n\n⚠ {}", note, i18n::tx(&reboot_note));
     }
     ui.set_confirm_note(note.into());
     ui.set_confirm_open(true);
     ui.set_detail_open(false);
+}
+
+/// 确认弹窗里对 UAC 提权表现的统一说明（非管理员运行时避免用户误以为弹出了可疑程序）
+fn uac_note() -> &'static str {
+    i18n::tr(
+        "非管理员运行时，每项需管理员权限的安装会各弹一次 UAC 授权框；系统可能把授权框显示为 Windows PowerShell（这是微软签名的提权进程），属正常现象；后台 PowerShell 窗口已隐藏，不会闪现或抢焦点。",
+        "When not running as administrator, Windows shows one UAC prompt for each admin-required installation; the prompt may be labeled Windows PowerShell (the Microsoft-signed elevation host). Background PowerShell windows stay hidden and do not steal focus.",
+    )
 }
 
 /// 批量安装预检弹窗：列出所有已勾选的组件、来源、大小、权限与重启情况
@@ -1060,6 +1093,9 @@ fn open_batch_confirm(ui: &MainWindow, state: &Arc<Mutex<ScanState>>, rules: &Ru
     ui.set_confirm_rows(ModelRc::new(VecModel::from(tx_field_rows(rows))));
     let mut note = i18n::tx(&("流程：确认后按列表顺序逐个处理——每个都从官方白名单域名（或官方 winget 源）下载 → 校验 SHA-256 与数字签名 → 尝试创建系统还原点（整批一次、尽力而为；系统保护未开启或 24 小时内创建过可能失败，winget 不创建，不代表可回滚）→ 运行官方安装器 → 装完立刻复验；同一时间只跑一个安装器，可点「取消剩余」跳过尚未开始的项。取消本弹窗不会产生任何下载或系统改动；不会捆绑附加软件，不会自动重启。"));
     note = format!("{}\n{}", note, i18n::tx(install::restore_preflight_note()));
+    if admin_cnt > 0 {
+        note = format!("{}\n{}", note, uac_note());
+    }
     if let Some(reboot_note) = util::pending_reboot_note() {
         note = format!("{}\n\n⚠ {}", note, i18n::tx(&reboot_note));
     }
@@ -1123,7 +1159,12 @@ fn start_install_queue(
                 .unwrap_or_else(|| id.clone())
         })
         .collect();
-    state.lock().unwrap().cancel = false;
+    let cancel_token = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let mut s = state.lock().unwrap();
+        s.cancel = false;
+        s.cancel_token = Some(cancel_token.clone());
+    }
     ui.set_busy(true);
     ui.set_queue_running(batch);
     ui.set_queue_retry_count(0);
@@ -1187,7 +1228,8 @@ fn start_install_queue(
         let mut restore_state = install::RestoreState::default();
 
         for (i, id) in ids.iter().enumerate() {
-            if state.lock().unwrap().cancel {
+            let cancel_requested = state.lock().unwrap().cancel || cancel_token.load(std::sync::atomic::Ordering::SeqCst);
+            if cancel_requested {
                 skipped = total - i;
                 log_line(&root, &format!("[queue] 用户取消剩余 {} 项，从 {} 开始跳过", skipped, id));
                 if let Ok(mut q) = qrows.lock() {
@@ -1262,8 +1304,9 @@ fn start_install_queue(
                 let next_pf = next_id.clone();
                 let cancel_pf = Arc::new(std::sync::atomic::AtomicBool::new(false));
                 let cancel_thread = cancel_pf.clone();
+                let queue_cancel_pf = cancel_token.clone();
                 let handle = std::thread::spawn(move || {
-                    if let Err(e) = install::prefetch(&root_pf, &rules_pf, &next_pf, &base_pf, proxy_pf.as_deref(), Some(cancel_thread.as_ref())) {
+                    if let Err(e) = install::prefetch(&root_pf, &rules_pf, &next_pf, &base_pf, proxy_pf.as_deref(), Some(cancel_thread.as_ref()), Some(queue_cancel_pf.as_ref())) {
                         if !e.contains("已取消预下载") {
                             log_line(&root_pf, &format!("[prefetch] {} 预下载失败（正式安装时会重试）：{}", next_pf, e));
                         }
@@ -1317,7 +1360,9 @@ fn start_install_queue(
             save_scan_cache(&root, &now, &scanned);
             let after = scanned.iter().find(|i| i.id == *id).map(|i| i.status);
             let verified = after == Some(Status::Installed);
-            let (ok_flag, msg) = if !outcome.ok {
+            let (ok_flag, msg) = if verified && !outcome.ok {
+                (true, format!("安装程序返回退出码 {}，但重新检测已确认 {} 已安装，按成功处理。{}", exit_code_label(outcome.exit_code), name, outcome.message))
+            } else if !outcome.ok {
                 (false, outcome.message.clone())
             } else if verified {
                 if force_reinstall {
@@ -1355,8 +1400,8 @@ fn start_install_queue(
             log_line(&root, &format!("[install] {} 复验={} 结果={}", id, verified, msg));
             let log_note = if outcome.log_path.is_empty() { String::new() } else { format!(" · 日志 {}", outcome.log_path) };
             let detail = format!(
-                "退出码 {:?} · 来源 {} · SHA-256 {} · 文件 {} · {}{}",
-                outcome.exit_code,
+                "退出码 {} · 来源 {} · SHA-256 {} · 文件 {} · {}{}",
+                exit_code_label(outcome.exit_code),
                 if outcome.source.is_empty() { "—" } else { &outcome.source },
                 if outcome.sha256.is_empty() { "—" } else { &outcome.sha256 },
                 if outcome.file.is_empty() { "—" } else { &outcome.file },
@@ -1402,6 +1447,11 @@ fn start_install_queue(
             });
         }
         // 队列取消或提前结束时，通知并等待全部预下载线程停止，避免释放队列锁后仍后台写缓存文件
+        if skipped > 0 {
+            let _ = ui_weak.upgrade_in_event_loop(|ui| {
+                ui.set_busy_text(i18n::tx(&("正在取消并停止后台预下载…")).into());
+            });
+        }
         for (_, flag, handle) in prefetch_handles.drain(..) {
             flag.store(true, std::sync::atomic::Ordering::SeqCst);
             let _ = handle.join();
@@ -1444,6 +1494,7 @@ fn start_install_queue(
                 let mut s = st_fin.lock().unwrap();
                 s.items = new_items.clone();
                 s.cancel = false;
+                s.cancel_token = None;
                 s.last_failed = failed_fin.clone();
             }
             ui.set_busy(false);
@@ -2184,8 +2235,15 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_cancel_queue(move || {
             let Some(ui) = ui_weak.upgrade() else { return };
             if ui.get_busy() {
-                state.lock().unwrap().cancel = true;
-                ui.set_status_text(i18n::tx(&("已请求取消：当前这一项结束后，不再安装剩余项")).into());
+                {
+                    let mut s = state.lock().unwrap();
+                    s.cancel = true;
+                    if let Some(tok) = &s.cancel_token {
+                        tok.store(true, std::sync::atomic::Ordering::SeqCst);
+                    }
+                }
+                ui.set_status_text(i18n::tx(&("已请求取消：正在停止后台预下载，当前这一项结束后不再安装剩余项")).into());
+                ui.set_busy_text(i18n::tx(&("正在取消：当前项结束后停止，不再安装剩余项…")).into());
             }
         });
     }
@@ -3441,6 +3499,14 @@ mod tests {
             latest_source: String::new(),
             pinned: false,
         }
+    }
+
+    #[test]
+    fn exit_code_label_hides_rust_debug_output() {
+        assert_eq!(exit_code_label(Some(-9)), "-9");
+        assert_eq!(exit_code_label(Some(0)), "0");
+        assert_eq!(exit_code_label(None), "—");
+        assert!(!exit_code_label(Some(-9)).contains("Some"));
     }
 
     #[test]

@@ -2,15 +2,15 @@
 
 **RunReady** is a native Windows runtime environment inspector and repair assistant: it scans seven categories of runtimes read-only, shows what is missing, what to install, where it comes from and how it is verified after install, then installs missing components from official sources only after your confirmation. Native Rust + Slint UI — no browser or Node backend, no account, no telemetry, no uploaded inventory.
 
-[**⬇ Download v1.2.3 — x64 installer (recommended)**](../../releases/download/v1.2.3/RunReady-1.2.3-x64-setup.exe) · [中文 README](README.md) · [All releases](../../releases) · [MSI](../../releases/download/v1.2.3/RunReady-1.2.3-x64.msi) · [Portable ZIP](../../releases/download/v1.2.3/RunReady-1.2.3-x64-portable.zip)
+[**⬇ Download v1.2.4 — x64 installer (recommended)**](../../releases/download/v1.2.4/RunReady-1.2.4-x64-setup.exe) · [中文 README](README.md) · [All releases](../../releases) · [MSI](../../releases/download/v1.2.4/RunReady-1.2.4-x64.msi) · [Portable ZIP](../../releases/download/v1.2.4/RunReady-1.2.4-x64-portable.zip)
 
-> Current release: **v1.2.3** (2027-01-01) · Windows 10 / 11 x64. Installers are not commercially code-signed yet, so SmartScreen may warn about an unknown publisher; choose "More info → Run anyway" and verify with `SHA256SUMS.txt` on the release page.
+> Current release: **v1.2.4** (2027-01-01) · Windows 10 / 11 x64. Installers are not commercially code-signed yet, so SmartScreen may warn about an unknown publisher; choose "More info → Run anyway" and verify with `SHA256SUMS.txt` on the release page.
 
 ## Features
 
 - **Read-only detection across 7 categories / 56 items**: C/C++ runtimes, language & framework runtimes, UI frameworks & browser engines, graphics/multimedia/AI, databases & Office, drivers & hardware interfaces, external tools & service dependencies. Tiered as common / on-demand / app-specific, with global search and status filters (search filters live as you type; the × button clears it and returns to the previous page).
 - **Keyboard shortcuts**: `Ctrl+F` focuses and selects the search box; `Esc` closes the open dialog, then clears search, then returns home; `F5` rescans (ignored while a dialog is open or an install queue is running).
-- **Safe installation**: A / B / C handling tiers; drivers and hardware interfaces are permanently read-only and are never installed automatically. Tier A flow: allowlisted official HTTPS source → local cache → SHA-256 when provided → Authenticode signature verification → elevated installer → full re-scan verification; a zero exit code without a verified component still counts as failure. Confirmation dialogs warn if Windows has a pending restart; installed VC++ runtimes and WebView2 offer a detail-page "Repair / reinstall" action (VC++ uses Microsoft's official `/repair`). Components you do not want to update can be ignored from the detail page ("Ignore this update"): ignored items stop showing update prompts, are excluded from bulk selection and count as installed at the current version; the policy is stored in `data\settings.json` and can be restored from the detail page anytime.
+- **Safe installation**: A / B / C handling tiers; drivers and hardware interfaces are permanently read-only and are never installed automatically. Tier A flow: allowlisted official HTTPS source → local cache → SHA-256 when provided → Authenticode signature verification → elevated installer → full re-scan verification; a zero exit code without a verified component still counts as failure, while a non-zero exit code with a verified component counts as success and keeps the exit code in the result. Confirmation dialogs warn if Windows has a pending restart; installed VC++ runtimes and WebView2 offer a detail-page "Repair / reinstall" action (VC++ uses Microsoft's official `/repair`). Components you do not want to update can be ignored from the detail page ("Ignore this update"): ignored items stop showing update prompts, are excluded from bulk selection and count as installed at the current version; the policy is stored in `data\settings.json` and can be restored from the detail page anytime.
 - **Batch install queue**: only missing or updatable Tier A items are selectable; confirmation lists sources, sizes, admin requirements, reboot needs and risk level; items run and verify one by one, and remaining items can be canceled anytime. While one item installs, up to two following items are downloaded and verified in parallel in the background (no UAC prompt).
 - **Software diagnostics**: pick an exe/dll, choose from installed software, or drag a file into the window to inspect PE imports and missing dependencies read-only; installed software rows show real program icons.
 - **Independent rule-base updates**: the settings page has a built-in rule feed; "Check rule updates" is manual. Signed rule packages are verified with RSA-2048 + SHA-256, official-domain allowlist checks and read-only red-line checks, with a change preview and backup before applying. Local signed packages are also supported.
@@ -37,7 +37,7 @@ If the toolchain is not on PATH, add it in PowerShell first:
 $env:Path = "D:\A1\rust\cargo\bin;D:\AIBuildTools\VSBuildTools;" + $env:Path
 cargo build --release
 pwsh tools\embed-icon.ps1 -Exe target\release\runtime-env-assistant.exe
-pwsh -NoProfile -File tools\build-installers.ps1 -Version 1.2.3
+pwsh -NoProfile -File tools\build-installers.ps1 -Version 1.2.4
 ```
 
 The packaging script accepts `WIX_BIN` / `NSIS_EXE` environment variables to override the WiX 3.x and NSIS paths.
