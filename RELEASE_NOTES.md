@@ -20,6 +20,7 @@ Download / 下载: [Installer](https://github.com/Mobuzer/RunReady/releases/down
 - **官方源实时版本检测**：8 类官方源 / 12 个组件支持实时获取最新版本（VC++ Redist、.NET、Adoptium、Python、WebView2、CUDA、Git 等），网络异常自动回退规则库并标注来源；实时结果带本地缓存与磁盘兜底。
 - **官方源健康自检**：设置页「官方源自检」一次只读校验三项——规则库结构与红线、全部实时源重新解析、A 级官方直链可用性（响应头范围请求、重定向域名白名单、HTML/异常小包检查）；弹窗逐条展示，结果写入 `[self-check]` / `[source-check]` 日志。
 - **签名校验与还原点更严格透明**：Authenticode 要求有效签名且证书 CN 或 O 与规则发布者精确相等（兼容 .NET `CN=.NET, O=Microsoft Corporation`），记录证书指纹；确认弹窗做还原点只读预检，并区分系统保护关闭与 24 小时内已创建过的频率限制。
+- **全新 L2 图标**：白色留白圆角牌 + 三格校验标记，加粗黑色线稿与对勾，9 档多尺寸 ICO 与反白线稿同步替换程序、窗口、安装包图标。
 - **发布卫生与测试**：仓库排除私有签名密钥和本机数据目录；新增 Windows CI、Issue 模板与 `docs\虚拟机验收清单.md`；中英文 README、用户说明与开发说明同步更新。
 
 ### 下载与安装
@@ -51,6 +52,7 @@ Download / 下载: [Installer](https://github.com/Mobuzer/RunReady/releases/down
 - **Live official version detection**: 8 official providers / 12 components now fetch the latest version live (VC++ Redist, .NET, Adoptium, Python, WebView2, CUDA, Git, etc.) with automatic fallback to the rule base and source labels; live results use memory and disk caches with stale fallback.
 - **Official source health check**: "Check official sources" in Settings performs one read-only pass over rule-base structure and red lines, all live providers, and Tier A official direct links (Range GET headers, redirect allowlist check, HTML/undersized-response check); results are listed in a dialog and logged as `[self-check]` / `[source-check]`.
 - **Stricter, more transparent signature and restore-point handling**: Authenticode requires a valid signature with certificate CN or O exactly equal to the rule publisher (supports .NET `CN=.NET, O=Microsoft Corporation`) and logs the thumbprint; the confirmation dialog adds a read-only restore-point preflight and distinguishes disabled System Protection from the 24-hour creation-frequency limit.
+- **New L2 icon**: white rounded plate with the three-module/check mark, bolder black line work and check mark; all 9 ICO sizes and the reversed white variant now replace the app, window and installer icons.
 - **Release hygiene and testing**: repo excludes private signing keys and local data folders; adds Windows CI, an issue template, and `docs\虚拟机验收清单.md`; Chinese/English README, user guide and developer notes updated.
 
 ### Downloads & installation

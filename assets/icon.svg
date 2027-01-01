@@ -1,10 +1,17 @@
-﻿<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
-  <title>运行环境集成助手</title>
-  <rect x="6" y="6" width="244" height="244" rx="48" fill="#FFFFFF" stroke="#D8D8D8" stroke-width="2.4"/>
-  <g fill="none" stroke="#111111" stroke-width="10" stroke-linejoin="round">
-    <rect x="33" y="33" width="76" height="76" rx="17"/>
-    <rect x="147" y="33" width="76" height="76" rx="17"/>
-    <rect x="33" y="147" width="76" height="76" rx="17"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="1024" height="1024">
+  <title>RunReady - L2：留白圆角牌 · 三格校验</title>
+  <defs>
+    <linearGradient id="gPaper" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#F3F6FA"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="url(#gPaper)"/>
+  <rect x="11.5" y="11.5" width="233" height="233" rx="52.5" fill="none" stroke="#CFD9E6" stroke-width="3"/>
+  <g fill="none" stroke="#0D0D0D" stroke-width="14" stroke-linejoin="round">
+    <rect x="44" y="44" width="70" height="70" rx="20"/>
+    <rect x="142" y="44" width="70" height="70" rx="20"/>
+    <rect x="44" y="142" width="70" height="70" rx="20"/>
   </g>
-  <path d="M154 188 L177 209 L219 152" fill="none" stroke="#111111" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M143 184 L171 211 L216 148" fill="none" stroke="#0D0D0D" stroke-width="22" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
